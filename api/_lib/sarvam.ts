@@ -308,6 +308,8 @@ export async function chatComplete(opts: {
     messages: opts.messages,
     max_tokens: opts.maxTokens ?? 350,
     temperature: opts.temperature ?? 0.4,
+    // Disable thinking tokens so max_tokens is reserved for the JSON reply (ignored by *-conversations).
+    reasoning_effort: null,
   };
 
   const res = await sarvamFetch("chat", env.SARVAM_CHAT_ENDPOINT, {
