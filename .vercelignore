@@ -2,6 +2,7 @@
 .env.*
 session-*.md
 screenshots/
+demo/
 test-results/
 playwright-report/
 coverage/
