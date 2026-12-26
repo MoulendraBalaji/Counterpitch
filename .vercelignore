@@ -3,6 +3,7 @@
 session-*.md
 screenshots/
 demo/
+assets/
 test-results/
 playwright-report/
 coverage/

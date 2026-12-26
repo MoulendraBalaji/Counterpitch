@@ -2,10 +2,10 @@
 
 **Voice sparring for interviews, salary negotiations, and client pitches — powered by Sarvam AI.**
 
-> **Hackathon Track:** Sarvam AI Hackathon — *Learn a New Skill*  
+> **Hackathon Track:** Sarvam AI Hackathon — _Learn a New Skill_  
 > **Live Production App:** https://counterpitch.vercel.app  
 > **Demo Video (15 s):** [demo/counterpitch-demo.mp4](demo/counterpitch-demo.mp4)  
-> **Component Preview:** https://counterpitch.vercel.app/components *(13 reusable primitives × 8 states)*
+> **Component Preview:** https://counterpitch.vercel.app/components _(13 reusable primitives × 8 states)_
 
 ---
 
@@ -19,8 +19,7 @@ Reading interview advice doesn't prepare you for someone pushing back in real ti
 4. Speaks the rebuttal back to you in natural Indian-accented audio and tracks your progress across turns with word-level diffs, radar charts, and a session recap modal.
 
 <p align="center">
-  <img src="screenshots/entry-1280-light.png" alt="CounterPitch Pick your opponent entry screen" width="48%" />
-  <img src="screenshots/home-1280-light.png" alt="CounterPitch practice studio screen" width="48%" />
+  <img src="assets/banner.png" alt="CounterPitch — voice sparring powered by Sarvam AI" width="100%" />
 </p>
 
 ---
@@ -29,16 +28,18 @@ Reading interview advice doesn't prepare you for someone pushing back in real ti
 
 All Sarvam calls go through **one server-side client** ([`api/_lib/sarvam.ts`](api/_lib/sarvam.ts)) authenticated with the `api-subscription-key` header. The key never enters the browser bundle (`VITE_` prefix forbidden).
 
-| Capability | Sarvam Endpoint | Model | Key Details |
-| --- | --- | --- | --- |
-| **Speech-to-Text (STT)** | `POST /speech-to-text` | `saaras:v4` | Multipart upload, `mode=transcribe`, clips up to 28 s, normalizes browser codecs (`audio/webm;codecs=opus`, `audio/x-m4a`, `audio/x-wav`, `audio/mpeg`, etc.) |
+| Capability                    | Sarvam Endpoint             | Model                       | Key Details                                                                                                                                                                                         |
+| ----------------------------- | --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Speech-to-Text (STT)**      | `POST /speech-to-text`      | `saaras:v4`                 | Multipart upload, `mode=transcribe`, clips up to 28 s, normalizes browser codecs (`audio/webm;codecs=opus`, `audio/x-m4a`, `audio/x-wav`, `audio/mpeg`, etc.)                                       |
 | **Sparring & Scoring (Chat)** | `POST /v1/chat/completions` | `sarvam-105b-conversations` | Low-latency dialogue model (`reasoning_effort: null` also sent so `sarvam-105b` never burns `max_tokens` on thinking tokens). Strict JSON output validated with Zod; `total` recomputed server-side |
-| **Spoken Rebuttal (TTS)** | `POST /text-to-speech` | `bulbul:v3` | Speaker `shubh` (or `shubh_enhi_ads` for `v4`), `output_audio_codec=mp3` to stay lean inside serverless limits; graceful `audioWarning` fallback if TTS fails so scored text is never lost |
+| **Spoken Rebuttal (TTS)**     | `POST /text-to-speech`      | `bulbul:v3`                 | Speaker `shubh` (or `shubh_enhi_ads` for `v4`), `output_audio_codec=mp3` to stay lean inside serverless limits; graceful `audioWarning` fallback if TTS fails so scored text is never lost          |
 
 ### Supported Indian Languages (11)
+
 `en-IN` English · `hi-IN` हिन्दी · `bn-IN` বাংলা · `kn-IN` ಕನ್ನಡ · `ml-IN` മലയാളം · `mr-IN` मराठी · `od-IN` ଓଡ଼ିଆ · `pa-IN` ਪੰਜਾਬੀ · `ta-IN` தமிழ் · `te-IN` తెలుగు · `gu-IN` ગુજરાતી
 
 ### Resilience & Cost Protection
+
 - **Timeouts:** `30 s` STT, `25 s` Chat/TTS, `10 s` DB calls.
 - **Retries:** at most 2 retries with exponential backoff + jitter on `429` and `503` (honors `Retry-After`). **Zero retries** on `402` (quota exhausted).
 - **Circuit breaker:** per-API (`stt`, `tts`, `chat`) opens after 4 failures for 30 s with half-open recovery.
@@ -58,13 +59,14 @@ flowchart LR
 ```
 
 ### Live Performance Benchmark (`https://counterpitch.vercel.app`)
+
 After colocating Vercel functions to **`bom1` (Mumbai)** next to Supabase **`ap-south-1`**, switching the default chat model to `sarvam-105b-conversations`, removing redundant health round-trips, batching turn saves into `appendTurns()`, and running DB persistence in parallel with TTS:
 
-| Endpoint | Before (`iad1` + `sarvam-105b`) | After (`bom1` + `sarvam-105b-conversations`) |
-| --- | --- | --- |
-| `POST /api/session` | — | **942 ms** (`201 Created`) |
-| `POST /api/turn` *(chat + MP3 TTS + DB save)* | 23,560 ms | **4,884 ms** *(4.8× faster)* |
-| `POST /api/transcribe` *(real MP3 → text)* | — | **1,686 ms** (`200 OK`) |
+| Endpoint                                      | Before (`iad1` + `sarvam-105b`) | After (`bom1` + `sarvam-105b-conversations`) |
+| --------------------------------------------- | ------------------------------- | -------------------------------------------- |
+| `POST /api/session`                           | —                               | **942 ms** (`201 Created`)                   |
+| `POST /api/turn` _(chat + MP3 TTS + DB save)_ | 23,560 ms                       | **4,884 ms** _(4.8× faster)_                 |
+| `POST /api/transcribe` _(real MP3 → text)_    | —                               | **1,686 ms** (`200 OK`)                      |
 
 ---
 
@@ -155,8 +157,8 @@ Counterpitch/
 
 ## Design, Motion & Accessibility
 
-- **Palette:** Background `#eaf4ff` · Ink `#1b2464` · Orb `#5468ff` · Mint `#0fae8e` · Coral `#e8431f` *(recording & alerts only)* — full dark mode supported.
-- **Typography:** *Bricolage Grotesque* headings + *Figtree* body.
+- **Palette:** Background `#eaf4ff` · Ink `#1b2464` · Orb `#5468ff` · Mint `#0fae8e` · Coral `#e8431f` _(recording & alerts only)_ — full dark mode supported.
+- **Typography:** _Bricolage Grotesque_ headings + _Figtree_ body.
 - **Component library (`/components`):** `Button`, `MicButton`, `ScenarioTabs`, `LanguagePicker`, `ScoreMeter`, `TugBar`, `TranscriptBubble`, `HintDrawer`, `Scorecard`, `Toast`, `Skeleton`, `ConfirmDialog`, `EmptyState` — each in `default`, `hover`, `pressed`, `focus`, `loading`, `disabled`, `success`, `error`.
 - **60 fps & Accessibility:** `44 px` minimum touch targets, zero layout shift on loading, visible focus outlines, skip link, `aria-live` status slots, keyboard modal trap/Escape, `360 px` overflow-free responsive layout, DPR capped at `1.5`, hidden/offscreen canvases paused, and motion disabled for `prefers-reduced-motion`.
 
@@ -170,15 +172,15 @@ Counterpitch/
 
 Every push and PR runs SHA-pinned GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
 
-| Check | Status |
-| --- | --- |
-| `npm run typecheck` *(strict TS across app, API, tests)* | Pass |
-| `npm run lint` *(`--max-warnings=0`)* | Pass (0 errors, 0 warnings) |
-| `npm test` *(Vitest, `SARVAM_MOCK=1`)* | **34 / 34 pass** |
-| `npm run build` *(Vite production bundle)* | Pass |
-| `npm run test:e2e` *(Playwright Chromium)* | **19 / 19 pass** |
-| `npm audit --audit-level=high` | **0 vulnerabilities** |
-| Secret scan | No secrets detected |
+| Check                                                    | Status                      |
+| -------------------------------------------------------- | --------------------------- |
+| `npm run typecheck` _(strict TS across app, API, tests)_ | Pass                        |
+| `npm run lint` _(`--max-warnings=0`)_                    | Pass (0 errors, 0 warnings) |
+| `npm test` _(Vitest, `SARVAM_MOCK=1`)_                   | **34 / 34 pass**            |
+| `npm run build` _(Vite production bundle)_               | Pass                        |
+| `npm run test:e2e` _(Playwright Chromium)_               | **19 / 19 pass**            |
+| `npm audit --audit-level=high`                           | **0 vulnerabilities**       |
+| Secret scan                                              | No secrets detected         |
 
 Unit tests explicitly prove rejection of bad input (`400`), oversize body (`413`), wrong `Origin` (`403`), missing/forged session (`401`), exceeded rate limits (`429` + `Retry-After`), browser-injected history/scores, kill switch, Supabase-down fail-closed behavior (`503`), and TTS failure fallback (`audioWarning`).
 
@@ -196,19 +198,19 @@ vercel dev             # optional: run /api serverless routes locally
 
 ### Environment Variables
 
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `SARVAM_API_SUBSCRIPTION_KEY` | Yes (live) | Server-only Sarvam API key |
-| `SUPABASE_URL` | Yes (live) | Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Yes (live) | Server-only `sb_secret_*` or `service_role` key |
-| `SESSION_SECRET` | Yes (live) | Unique HMAC signing secret (`>= 16` chars) |
-| `APP_ORIGIN` | Yes | Allowed origin(s), e.g. `https://counterpitch.vercel.app` |
-| `SARVAM_CHAT_MODEL` | No | Default: `sarvam-105b-conversations` |
-| `SARVAM_STT_MODEL` | No | Default: `saaras:v4` |
-| `SARVAM_TTS_MODEL` | No | Default: `bulbul:v3` |
-| `SARVAM_MOCK` | No | Set `1` for local/test mock mode without spending credits |
-| `DAILY_GLOBAL_CAP` | No | Global daily paid-call cap (default: `500`) |
-| `KILL_SWITCH` | No | Set `1` to pause all paid Sarvam calls immediately |
+| Variable                      | Required   | Purpose                                                   |
+| ----------------------------- | ---------- | --------------------------------------------------------- |
+| `SARVAM_API_SUBSCRIPTION_KEY` | Yes (live) | Server-only Sarvam API key                                |
+| `SUPABASE_URL`                | Yes (live) | Supabase project URL                                      |
+| `SUPABASE_SERVICE_ROLE_KEY`   | Yes (live) | Server-only `sb_secret_*` or `service_role` key           |
+| `SESSION_SECRET`              | Yes (live) | Unique HMAC signing secret (`>= 16` chars)                |
+| `APP_ORIGIN`                  | Yes        | Allowed origin(s), e.g. `https://counterpitch.vercel.app` |
+| `SARVAM_CHAT_MODEL`           | No         | Default: `sarvam-105b-conversations`                      |
+| `SARVAM_STT_MODEL`            | No         | Default: `saaras:v4`                                      |
+| `SARVAM_TTS_MODEL`            | No         | Default: `bulbul:v3`                                      |
+| `SARVAM_MOCK`                 | No         | Set `1` for local/test mock mode without spending credits |
+| `DAILY_GLOBAL_CAP`            | No         | Global daily paid-call cap (default: `500`)               |
+| `KILL_SWITCH`                 | No         | Set `1` to pause all paid Sarvam calls immediately        |
 
 Apply the database schema using [`supabase/migrations/20261226000000_counterpitch_store.sql`](supabase/migrations/20261226000000_counterpitch_store.sql).
 
@@ -224,8 +226,9 @@ node scripts/record-demo.mjs   # re-record 15 s demo MP4
 ```
 
 ### Tech Stack
+
 Vite 6 · React 19 · TypeScript (strict) · CSS variables · `@react-three/fiber` · Three.js · Zod 4 · Vercel Functions (`bom1`) · Supabase Postgres (`ap-south-1`) · Sarvam AI (`saaras:v4`, `sarvam-105b-conversations`, `bulbul:v3`) · Vitest · Playwright
 
 ---
 
-*Built for practice and learning — feedback and scores are coaching aids, not guarantees of outcome.*
+_Built for practice and learning — feedback and scores are coaching aids, not guarantees of outcome._
