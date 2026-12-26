@@ -1,0 +1,391 @@
+import { z } from "zod";
+import { getEnv, isMockMode } from "./env.ts";
+import { AppError } from "./errors.ts";
+
+export interface SarvamTranscribeResult {
+  transcript: string;
+  languageCode: string;
+  requestId?: string;
+}
+
+export interface SarvamChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface SarvamChatResult {
+  content: string;
+  requestId?: string;
+}
+
+export interface SarvamTtsResult {
+  audioBase64: string;
+  mime: string;
+  requestId?: string;
+}
+
+type SarvamApi = "stt" | "tts" | "chat";
+
+interface CircuitState {
+  failures: number;
+  openedAt: number | null;
+}
+
+const CIRCUIT_THRESHOLD = 4;
+const CIRCUIT_OPEN_MS = 30_000;
+
+const circuits: Record<SarvamApi, CircuitState> = {
+  stt: { failures: 0, openedAt: null },
+  tts: { failures: 0, openedAt: null },
+  chat: { failures: 0, openedAt: null },
+};
+
+export function resetCircuitsForTests(): void {
+  (Object.keys(circuits) as SarvamApi[]).forEach((k) => {
+    circuits[k] = { failures: 0, openedAt: null };
+  });
+}
+
+function circuitIsOpen(api: SarvamApi): boolean {
+  const c = circuits[api];
+  if (c.openedAt === null) return false;
+  if (Date.now() - c.openedAt > CIRCUIT_OPEN_MS) {
+    // half-open: allow one attempt by resetting
+    c.openedAt = null;
+    c.failures = Math.max(0, CIRCUIT_THRESHOLD - 1);
+    return false;
+  }
+  return true;
+}
+
+function recordSuccess(api: SarvamApi): void {
+  circuits[api] = { failures: 0, openedAt: null };
+}
+
+function recordFailure(api: SarvamApi): void {
+  const c = circuits[api];
+  c.failures += 1;
+  if (c.failures >= CIRCUIT_THRESHOLD) {
+    c.openedAt = Date.now();
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function backoffMs(attempt: number): number {
+  // attempt 0 -> ~400ms, attempt 1 -> ~900ms
+  const base = 400 * Math.pow(2, attempt);
+  const jitter = Math.floor(Math.random() * 200);
+  return base + jitter;
+}
+
+function parseRetryAfter(header: string | null): number | null {
+  if (!header) return null;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 10_000);
+  // Try HTTP-date
+  const date = Date.parse(header);
+  if (!Number.isNaN(date)) {
+    const delta = date - Date.now();
+    if (delta > 0) return Math.min(delta, 10_000);
+  }
+  return null;
+}
+
+function shouldRetry(status: number): boolean {
+  return status === 429 || status === 503;
+}
+
+function isNeverRetry(status: number): boolean {
+  return status === 402;
+}
+
+function mapSarvamError(api: SarvamApi, status: number, bodyText: string): AppError {
+  // Do not leak upstream body.
+  if (status === 400 || status === 422) {
+    return new AppError({ code: "bad_request", status: 400, message: "The voice service could not process that request." });
+  }
+  if (status === 401 || status === 403) {
+    console.error(`[sarvam] ${api} auth error ${String(status)}`);
+    return new AppError({ code: "service_unavailable", status: 503, message: "Voice service is not available right now." });
+  }
+  if (status === 402) {
+    return new AppError({ code: "spend_limit", status: 503, message: "Voice service is temporarily unavailable." });
+  }
+  if (status === 429) {
+    return new AppError({ code: "rate_limited", status: 429, message: "The voice service is busy. Please retry in a moment." });
+  }
+  if (status >= 500) {
+    console.error(`[sarvam] ${api} upstream ${String(status)} ${bodyText.slice(0, 120)}`);
+    return new AppError({ code: "upstream_error", status: 502, message: "The voice service had a problem. Please try again." });
+  }
+  return new AppError({ code: "upstream_error", status: 502, message: "The voice service had a problem. Please try again." });
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new AppError({ code: "upstream_timeout", status: 504, message: "The voice service took too long. Please try again." });
+    }
+    throw new AppError({ code: "upstream_error", status: 502, message: "Could not reach the voice service.", cause: err });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sarvamFetch(
+  api: SarvamApi,
+  path: string,
+  init: RequestInit,
+  opts: { timeoutMs: number; maxRetries?: number },
+): Promise<Response> {
+  if (circuitIsOpen(api)) {
+    throw new AppError({ code: "service_unavailable", status: 503, message: "Voice service is temporarily unavailable. Please try again shortly." });
+  }
+
+  const env = getEnv();
+  const url = `${env.SARVAM_BASE_URL}${path}`;
+  const maxRetries = opts.maxRetries ?? 2;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetchWithTimeout(url, init, opts.timeoutMs);
+
+      if (res.ok) {
+        recordSuccess(api);
+        return res;
+      }
+
+      const bodyText = await res.text().catch(() => "");
+
+      if (isNeverRetry(res.status)) {
+        recordFailure(api);
+        throw mapSarvamError(api, res.status, bodyText);
+      }
+
+      if (shouldRetry(res.status) && attempt < maxRetries) {
+        // retryable
+        recordFailure(api); // count toward circuit, but we still retry
+        const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
+        const delay = retryAfter ?? backoffMs(attempt);
+        await sleep(delay);
+        continue;
+      }
+
+      // Non-retryable or retries exhausted
+      recordFailure(api);
+      const mapped = mapSarvamError(api, res.status, bodyText);
+      if (shouldRetry(res.status)) {
+        const ra = parseRetryAfter(res.headers.get("retry-after"));
+        if (ra) mapped.retryAfterSec = Math.ceil(ra / 1000);
+      }
+      throw mapped;
+    } catch (err) {
+      if (err instanceof AppError) {
+        // If it's a timeout / network error, maybe retry
+        if ((err.code === "upstream_timeout" || err.code === "upstream_error") && attempt < maxRetries) {
+          lastError = err;
+          recordFailure(api);
+          await sleep(backoffMs(attempt));
+          continue;
+        }
+        throw err;
+      }
+      lastError = err;
+      recordFailure(api);
+      if (attempt < maxRetries) {
+        await sleep(backoffMs(attempt));
+        continue;
+      }
+    }
+  }
+
+  throw lastError instanceof AppError
+    ? lastError
+    : new AppError({ code: "upstream_error", status: 502, message: "The voice service had a problem. Please try again." });
+}
+
+function getApiKey(): string {
+  const env = getEnv();
+  const key = env.SARVAM_API_SUBSCRIPTION_KEY;
+  if (!key) {
+    throw new AppError({ code: "service_unavailable", status: 503, message: "Voice service is not configured." });
+  }
+  return key;
+}
+
+export async function transcribeAudio(opts: {
+  audio: Buffer;
+  mimeType: string;
+  fileName: string;
+  languageCode: string;
+}): Promise<SarvamTranscribeResult> {
+  if (isMockMode()) {
+    return {
+      transcript: "I led the migration and reduced downtime by 30 percent.",
+      languageCode: opts.languageCode,
+      requestId: "mock-stt-1",
+    };
+  }
+
+  const env = getEnv();
+  const apiKey = getApiKey();
+
+  const form = new FormData();
+  const bytes = new Uint8Array(opts.audio);
+  const blob = new Blob([bytes], { type: opts.mimeType });
+  form.append("file", blob, opts.fileName);
+  form.append("model", env.SARVAM_STT_MODEL);
+  form.append("mode", "transcribe");
+  // Only send language_code when it's not unknown.
+  if (opts.languageCode && opts.languageCode !== "unknown") {
+    form.append("language_code", opts.languageCode);
+  }
+
+  const res = await sarvamFetch("stt", "/speech-to-text", {
+    method: "POST",
+    headers: {
+      "api-subscription-key": apiKey,
+    },
+    body: form,
+  }, { timeoutMs: 30_000, maxRetries: 2 });
+
+  const data: unknown = await res.json();
+  const parsed = z.object({
+    transcript: z.string(),
+    language_code: z.string().nullable().optional(),
+    request_id: z.string().nullable().optional(),
+  }).safeParse(data);
+
+  if (!parsed.success || !parsed.data.transcript.trim()) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "The voice service returned an unreadable transcript." });
+  }
+
+  return {
+    transcript: parsed.data.transcript.trim().slice(0, 4000),
+    languageCode: parsed.data.language_code ?? opts.languageCode,
+    requestId: parsed.data.request_id ?? undefined,
+  };
+}
+
+const ChatSarvamResponseSchema = z.object({
+  choices: z.array(z.object({
+    message: z.object({
+      content: z.string().nullable().optional(),
+    }),
+  })).min(1),
+  request_id: z.string().optional(),
+  id: z.string().optional(),
+});
+
+export async function chatComplete(opts: {
+  messages: SarvamChatMessage[];
+  maxTokens?: number;
+  temperature?: number;
+}): Promise<SarvamChatResult> {
+  if (isMockMode()) {
+    return {
+      content: JSON.stringify({
+        rebuttal: "Good start, but make the impact measurable. Lead with the outcome, then the action you took.",
+        coaching: "Try: situation, action, number. Keep it under 45 seconds.",
+        score: { clarity: 3, evidence: 3, empathy: 3, brevity: 4, total: 13, note: "Clear intent; add one concrete metric." },
+      }),
+      requestId: "mock-chat-1",
+    };
+  }
+
+  const env = getEnv();
+  const apiKey = getApiKey();
+  const body = {
+    model: env.SARVAM_CHAT_MODEL,
+    messages: opts.messages,
+    max_tokens: opts.maxTokens ?? 350,
+    temperature: opts.temperature ?? 0.4,
+  };
+
+  const res = await sarvamFetch("chat", env.SARVAM_CHAT_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": apiKey,
+    },
+    body: JSON.stringify(body),
+  }, { timeoutMs: 25_000, maxRetries: 2 });
+
+  const data: unknown = await res.json();
+  const parsed = ChatSarvamResponseSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "The voice service returned an unexpected response." });
+  }
+  const content = parsed.data.choices[0]?.message.content?.trim();
+  if (!content) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "The voice service returned an empty response." });
+  }
+  return {
+    content: content.slice(0, 4000),
+    requestId: parsed.data.request_id ?? parsed.data.id,
+  };
+}
+
+const TtsSarvamResponseSchema = z.object({
+  audios: z.array(z.string()).min(1),
+  request_id: z.string().nullable().optional(),
+});
+
+export async function synthesizeSpeech(opts: {
+  text: string;
+  languageCode: string;
+}): Promise<SarvamTtsResult> {
+  if (isMockMode()) {
+    return { audioBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=", mime: "audio/mp3", requestId: "mock-tts-1" };
+  }
+
+  const env = getEnv();
+  const apiKey = getApiKey();
+  // Default speakers per Sarvam TTS docs: bulbul:v4-flash -> shubh_enhi_ads, bulbul:v3 -> shubh.
+  const speaker = env.SARVAM_TTS_MODEL.includes("v4") ? "shubh_enhi_ads" : "shubh";
+
+  // Docs: language_code (required), text, model, speaker, output_audio_codec.
+  // MP3 keeps the base64 response small enough for serverless response limits.
+  const body = {
+    text: opts.text.slice(0, 500),
+    language_code: opts.languageCode,
+    speaker,
+    model: env.SARVAM_TTS_MODEL,
+    pace: 1.0,
+    speech_sample_rate: 22050,
+    enable_preprocessing: true,
+    output_audio_codec: "mp3",
+  };
+
+  const res = await sarvamFetch("tts", "/text-to-speech", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": apiKey,
+    },
+    body: JSON.stringify(body),
+  }, { timeoutMs: 25_000, maxRetries: 2 });
+
+  const data: unknown = await res.json();
+  const parsed = TtsSarvamResponseSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "The voice service returned invalid audio." });
+  }
+  const audioBase64 = parsed.data.audios.join("");
+  if (!audioBase64) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "The voice service returned empty audio." });
+  }
+  return {
+    audioBase64,
+    mime: "audio/mp3",
+    requestId: parsed.data.request_id ?? undefined,
+  };
+}

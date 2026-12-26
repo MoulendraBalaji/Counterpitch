@@ -1,0 +1,182 @@
+import { expect, test } from "@playwright/test";
+
+const mockTurn = (turnNumber: number, total: number) => ({
+  requestId: `req-turn-${String(turnNumber)}`,
+  transcript: `Answer number ${String(turnNumber)} with concrete impact.`,
+  rebuttal: `Pushback ${String(turnNumber)}: back up that claim with metrics.`,
+  coaching: `Coaching note ${String(turnNumber)}.`,
+  score: {
+    clarity: 4,
+    evidence: 3,
+    empathy: 4,
+    brevity: total - 11,
+    total,
+    note: `Turn ${String(turnNumber)} scored.`,
+  },
+  audioBase64: null,
+  audioMime: null,
+  audioWarning: "Audio narration is mocked for this test.",
+});
+
+test("guided first run walks through all 3 steps and opens practice with the first question", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText(/Guided first run · Step 1 of 3/i)).toBeVisible();
+
+  await page.getByRole("button", { name: /The Wall, Salary/i }).click();
+  await expect(page.getByRole("button", { name: /The Wall, Salary/i })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: /Hindi \(हिन्दी\)/i }).click();
+  await page.getByRole("button", { name: /Next: mic check/i }).click();
+
+  await expect(page.getByText(/Step 2 · Mic check/i)).toBeVisible();
+  await expect(page.getByRole("meter", { name: "Microphone level" })).toBeVisible();
+  await page.getByRole("button", { name: /Next: first question/i }).click();
+
+  await expect(page.getByText(/Step 3 · First question/i)).toBeVisible();
+  await expect(page.getByText(/What number are you targeting/i)).toBeVisible();
+  await page.getByRole("button", { name: /Start sparring/i }).click();
+
+  await expect(page.getByRole("heading", { name: /Practice the answer/i })).toBeVisible();
+  await expect(page.getByText(/Your first question/i)).toBeVisible();
+  await expect(page.getByText(/What number are you targeting/i)).toBeVisible();
+  expect(await page.evaluate(() => window.localStorage.getItem("cp-guided-done"))).toBe("1");
+});
+
+test("guided first run is skippable to the Pick your opponent entry screen", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Skip tour" }).click();
+  await expect(page.getByRole("heading", { name: /Who will push back\?/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /The Grill, Tech/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /The Wall, Salary/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /The Sceptic, Client/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Tamil \(தமிழ்\)/i })).toBeVisible();
+  expect(await page.evaluate(() => window.localStorage.getItem("cp-guided-done"))).toBe("1");
+});
+
+test("floor canvas mounts full-page and caps pixel ratio at 1.5", async ({ browser }) => {
+  const context = await browser.newContext({ deviceScaleFactor: 3, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
+  await page.goto("/");
+
+  const dims = await page.locator("canvas.floor-canvas").evaluate((el) => {
+    const canvas = el as HTMLCanvasElement;
+    return {
+      widthAttr: canvas.width,
+      clientWidth: canvas.clientWidth,
+    };
+  });
+  expect(dims.clientWidth).toBe(390);
+  expect(dims.widthAttr).toBeLessThanOrEqual(Math.ceil(390 * 1.5) + 1);
+  await context.close();
+});
+
+test("turn tracker shows volley ball without fake stages, and surfaces real SSE stages when streamed", async ({ page }) => {
+  await page.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
+  await page.route("/api/session", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ requestId: "req-sess", ok: true }) }));
+
+  let releaseJson!: () => void;
+  const jsonGate = new Promise<void>((resolve) => { releaseJson = resolve; });
+  let turnCount = 0;
+
+  await page.route("/api/turn", async (route) => {
+    turnCount += 1;
+    if (turnCount === 1) {
+      await jsonGate;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(mockTurn(1, 14)),
+      });
+      return;
+    }
+    const sse = [
+      "event: stage",
+      `data: ${JSON.stringify({ stage: "judged" })}`,
+      "",
+      "event: result",
+      `data: ${JSON.stringify(mockTurn(2, 16))}`,
+      "",
+    ].join("\n");
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: sse,
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: /Start sparring/i }).click();
+  await expect(page.getByRole("progressbar", { name: "Answer time remaining" })).toHaveAttribute("aria-valuemax", "28");
+
+  await page.getByRole("textbox", { name: "Your answer" }).fill("I cut p99 latency in half by adding caching.");
+  await page.getByRole("button", { name: /Spar with me/i }).click();
+
+  const tracker = page.locator(".turn-tracker");
+  await expect(tracker).toHaveAttribute("data-waiting", "true");
+  await expect(tracker.locator(".volley-ball")).toBeVisible();
+  // Non-streaming JSON must never fake active/done stages.
+  await expect(tracker.locator(".turn-stage[data-state='active']")).toHaveCount(0);
+  await expect(tracker.locator(".turn-stage[data-state='done']")).toHaveCount(0);
+
+  releaseJson();
+  await expect(page.locator("[data-round='1']")).toBeVisible();
+  await expect(page.locator("[data-round='1']").getByText("14/20")).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Your answer" }).fill("Latency dropped from 400ms to 180ms.");
+  await page.getByRole("button", { name: /Spar with me/i }).click();
+
+  await expect(page.locator("[data-round='1']")).toBeVisible();
+  await expect(page.locator("[data-round='2']")).toBeVisible();
+  await expect(page.locator("[data-round='2']").getByText("16/20")).toBeVisible();
+});
+
+test("press ripple spawns on button press and switches off under reduced motion", async ({ page, browser }) => {
+  await page.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
+  await page.route("/api/session", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ requestId: "req-sess", ok: true }),
+  }));
+  await page.goto("/");
+  const btn = page.getByRole("button", { name: /Start sparring/i });
+  await btn.scrollIntoViewIfNeeded();
+
+  const sawRipple = btn.evaluate((el) => new Promise<boolean>((resolve) => {
+    const obs = new MutationObserver(() => {
+      if (el.querySelector(".press-ripple-layer")) {
+        obs.disconnect();
+        resolve(true);
+      }
+    });
+    obs.observe(el, { childList: true });
+    window.setTimeout(() => { obs.disconnect(); resolve(false); }, 1500);
+  }));
+
+  await btn.click();
+  expect(await sawRipple).toBe(true);
+
+  const reduced = await browser.newContext({ reducedMotion: "reduce" });
+  await reduced.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
+  const rPage = await reduced.newPage();
+  await rPage.route("/api/session", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ requestId: "req-sess", ok: true }),
+  }));
+  await rPage.goto("/");
+  const rBtn = rPage.getByRole("button", { name: /Start sparring/i });
+  await rBtn.scrollIntoViewIfNeeded();
+  const rSawRipple = rBtn.evaluate((el) => new Promise<boolean>((resolve) => {
+    const obs = new MutationObserver(() => {
+      if (el.querySelector(".press-ripple-layer")) {
+        obs.disconnect();
+        resolve(true);
+      }
+    });
+    obs.observe(el, { childList: true });
+    window.setTimeout(() => { obs.disconnect(); resolve(false); }, 400);
+  }));
+  await rBtn.click();
+  expect(await rSawRipple).toBe(false);
+  await reduced.close();
+});

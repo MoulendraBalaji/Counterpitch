@@ -1,0 +1,239 @@
+import {
+  ErrorResponseSchema,
+  ResetResponseSchema,
+  TurnResponseSchema,
+  TurnStageSchema,
+  TranscribeResponseSchema,
+  type ErrorResponse,
+  type TurnRequest,
+  type TurnResponse,
+  type TurnStage,
+  type TranscribeResponse,
+} from "../schemas/api";
+
+export class ApiClientError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+  public readonly requestId: string;
+
+  constructor(opts: { status: number; code: string; message: string; requestId: string }) {
+    super(opts.message);
+    this.name = "ApiClientError";
+    this.status = opts.status;
+    this.code = opts.code;
+    this.requestId = opts.requestId;
+  }
+}
+
+async function parseError(res: Response, requestId: string): Promise<ErrorResponse> {
+  const body: unknown = await res.json().catch(() => null);
+  const parsed = ErrorResponseSchema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  return {
+    error: { code: "internal_error", message: "Something went wrong.", requestId },
+  };
+}
+
+async function postJson<TOutput>(path: string, input: unknown, schema: { safeParse: (v: unknown) => { success: boolean; data?: TOutput } }): Promise<TOutput> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => { controller.abort(); }, 35_000);
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      signal: controller.signal,
+    });
+  } catch {
+    throw new ApiClientError({
+      status: 0,
+      code: "network_error",
+      message: "Could not reach CounterPitch. Check your connection and try again.",
+      requestId: "local",
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const requestId = res.headers.get("x-request-id") ?? "unknown";
+  if (!res.ok) {
+    const errBody = await parseError(res, requestId);
+    throw new ApiClientError({
+      status: res.status,
+      code: errBody.error.code,
+      message: errBody.error.message,
+      requestId: errBody.error.requestId,
+    });
+  }
+
+  const data: unknown = await res.json().catch(() => null);
+  const parsed = schema.safeParse(data);
+  if (!parsed.success || parsed.data === undefined) {
+    throw new ApiClientError({
+      status: res.status,
+      code: "bad_response",
+      message: "The server returned an unexpected response.",
+      requestId,
+    });
+  }
+  return parsed.data;
+}
+
+export async function bootstrapSession(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => { controller.abort(); }, 10_000);
+  try {
+    const res = await fetch("/api/session", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface TurnStreamHooks {
+  /** Called only when the API actually responds with an SSE stage stream. */
+  onStreaming?: () => void;
+  /** Called only for validated stage events sent by the API. */
+  onStage?: (stage: TurnStage) => void;
+}
+
+/** Stage progress is surfaced only when the server streams real events; never inferred. */
+export async function sendTurn(input: TurnRequest, hooks?: TurnStreamHooks): Promise<TurnResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => { controller.abort(); }, 35_000);
+  let res: Response;
+  try {
+    try {
+      res = await fetch("/api/turn", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify(input),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new ApiClientError({
+        status: 0,
+        code: "network_error",
+        message: "Could not reach CounterPitch. Check your connection and try again.",
+        requestId: "local",
+      });
+    }
+
+    const requestId = res.headers.get("x-request-id") ?? "unknown";
+    if (!res.ok) {
+      const errBody = await parseError(res, requestId);
+      throw new ApiClientError({
+        status: res.status,
+        code: errBody.error.code,
+        message: errBody.error.message,
+        requestId: errBody.error.requestId,
+      });
+    }
+
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.includes("text/event-stream")) {
+      const data: unknown = await res.json().catch(() => null);
+      const parsed = TurnResponseSchema.safeParse(data);
+      if (!parsed.success) {
+        throw new ApiClientError({
+          status: res.status,
+          code: "bad_response",
+          message: "The server returned an unexpected response.",
+          requestId,
+        });
+      }
+      return parsed.data;
+    }
+
+    hooks?.onStreaming?.();
+    if (!res.body) {
+      throw new ApiClientError({ status: res.status, code: "bad_response", message: "The server stream was empty.", requestId });
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let eventName = "";
+
+    const handleEvent = (dataText: string): TurnResponse | null => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(dataText) as unknown;
+      } catch {
+        return null;
+      }
+      if (eventName === "stage") {
+        const obj = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {};
+        const stage = TurnStageSchema.safeParse(obj.stage);
+        if (stage.success) hooks?.onStage?.(stage.data);
+        return null;
+      }
+      if (eventName === "result" || eventName === "done") {
+        const result = TurnResponseSchema.safeParse(payload);
+        return result.success ? result.data : null;
+      }
+      return null;
+    };
+
+    try {
+      let chunk = await reader.read();
+      while (!chunk.done) {
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            const result = handleEvent(line.slice(5).trim());
+            if (result) return result;
+          } else if (line === "") {
+            eventName = "";
+          }
+        }
+        chunk = await reader.read();
+      }
+      if (buffer.startsWith("data:")) {
+        const result = handleEvent(buffer.slice(5).trim());
+        if (result) return result;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    throw new ApiClientError({
+      status: res.status,
+      code: "bad_response",
+      message: "The server stream ended without a result.",
+      requestId,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function sendAudio(input: {
+  languageCode: string;
+  mimeType: string;
+  audioBase64: string;
+}): Promise<TranscribeResponse> {
+  return postJson<TranscribeResponse>("/api/transcribe", input, TranscribeResponseSchema);
+}
+
+export async function resetSession(): Promise<void> {
+  await postJson("/api/reset", {}, ResetResponseSchema);
+}
