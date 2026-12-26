@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetEnvForTests } from "../../api/_lib/env.ts";
-import { resetMemoryRedis } from "../../api/_lib/redis.ts";
+import { resetMemoryStore } from "../../api/_lib/supabase.ts";
 import { rateLimitOrThrow, spendGateOrThrow } from "../../api/_lib/limits.ts";
 import { withJsonHandler } from "../../api/_lib/http.ts";
 import { makeRequest, makeResponse, jsonBody } from "./helpers.ts";
@@ -11,15 +11,15 @@ function setup(overrides: Record<string, string> = {}): void {
   process.env.APP_ORIGIN = ORIGIN;
   process.env.SESSION_SECRET = "test-secret-at-least-16-chars-long-123456";
   process.env.SARVAM_MOCK = "1";
-  process.env.UPSTASH_REDIS_REST_URL = "";
-  process.env.UPSTASH_REDIS_REST_TOKEN = "";
+  process.env.SUPABASE_URL = "";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "";
   process.env.DAILY_GLOBAL_CAP = "3";
   process.env.KILL_SWITCH = "0";
   process.env.SARVAM_BUCKET_CHAT_MAX = "2";
   process.env.RATE_LIMIT_SESSION_MAX = "30";
   for (const [k, v] of Object.entries(overrides)) process.env[k] = v;
   resetEnvForTests();
-  resetMemoryRedis();
+  resetMemoryStore();
 }
 
 describe("limits and spend guard", () => {
@@ -48,8 +48,8 @@ describe("limits and spend guard", () => {
     await expect(spendGateOrThrow("chat", "r1")).rejects.toMatchObject({ code: "spend_limit", status: 503 });
   });
 
-  it("refuses paid calls when Redis is unavailable in live mode", async () => {
-    setup({ SARVAM_MOCK: "0", UPSTASH_REDIS_REST_URL: "", UPSTASH_REDIS_REST_TOKEN: "" });
+  it("refuses paid calls when Supabase is unavailable in live mode", async () => {
+    setup({ SARVAM_MOCK: "0", SUPABASE_URL: "", SUPABASE_SERVICE_ROLE_KEY: "" });
     const handler = withJsonHandler(
       { allowedMethods: ["POST"], requireSession: false, createSessionIfMissing: false, sarvamBucket: "chat" },
       ({ res }) => { res.status(200).end("{}"); },
@@ -62,7 +62,7 @@ describe("limits and spend guard", () => {
     }), mock.res);
     expect(mock.statusCode).toBe(503);
     expect(jsonBody(mock).error?.code).toBe("service_unavailable");
-    expect(mock.body).not.toContain("Redis");
+    expect(mock.body).not.toContain("Supabase");
   });
 
   it("rejects requests when exceeded session limit", async () => {

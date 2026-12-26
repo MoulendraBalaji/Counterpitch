@@ -12,7 +12,7 @@ vi.mock("../../api/_lib/sarvam.ts", async (importOriginal) => {
 import turnHandler from "../../api/turn.ts";
 import sessionHandler from "../../api/session.ts";
 import { resetEnvForTests } from "../../api/_lib/env.ts";
-import { resetMemoryRedis } from "../../api/_lib/redis.ts";
+import { resetMemoryStore } from "../../api/_lib/supabase.ts";
 import { TurnResponseSchema } from "../../src/schemas/api.ts";
 import { makeRequest, makeResponse, jsonBody } from "./helpers.ts";
 
@@ -24,15 +24,15 @@ describe("/api/turn TTS failure handling", () => {
     process.env.APP_ORIGIN = ORIGIN;
     process.env.SESSION_SECRET = "test-secret-at-least-16-chars-long-123456";
     process.env.SARVAM_MOCK = "1";
-    process.env.UPSTASH_REDIS_REST_URL = "";
-    process.env.UPSTASH_REDIS_REST_TOKEN = "";
+    process.env.SUPABASE_URL = "";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "";
     process.env.DAILY_GLOBAL_CAP = "100";
     process.env.KILL_SWITCH = "0";
     process.env.SARVAM_BUCKET_CHAT_MAX = "50";
     process.env.SARVAM_BUCKET_TTS_MAX = "50";
     process.env.RATE_LIMIT_SESSION_MAX = "30";
     resetEnvForTests();
-    resetMemoryRedis();
+    resetMemoryStore();
   });
 
   it("returns the scored text and an explicit audioWarning instead of failing silently", async () => {

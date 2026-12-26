@@ -180,3 +180,80 @@ test("press ripple spawns on button press and switches off under reduced motion"
   expect(await rSawRipple).toBe(false);
   await reduced.close();
 });
+
+test("wires all 13 new sparring widgets to live actions and states", async ({ page }) => {
+  await page.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
+  await page.route("/api/session", (route) => route.fulfill({
+    status: 201,
+    contentType: "application/json",
+    body: JSON.stringify({ requestId: "req-s", sessionId: "s1", createdAt: Date.now() - 60_000 }),
+  }));
+
+  let call = 0;
+  await page.route("/api/turn", async (route) => {
+    call += 1;
+    if (call === 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "service_unavailable", message: "Voice service temporarily unavailable.", requestId: "req-err-1" } }),
+      });
+      return;
+    }
+    const total = call === 2 ? 12 : 16;
+    const base = mockTurn(call - 1, total);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...base,
+        transcript: call === 2 ? "I improved latency with caching." : "I improved p99 latency 40 percent with Redis caching.",
+        audioBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=",
+        audioMime: "audio/wav",
+        audioWarning: null,
+      }),
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: /Start sparring/i }).click();
+
+  // SessionExpiryPill, OpponentPersonaBadge, WaveformVisualizer, RecordingTimerBar, EmptyStatePromptCard
+  await expect(page.locator(".expiry-pill")).toContainText(/left/i);
+  await expect(page.locator(".persona-badge")).toContainText("The Grill");
+  await expect(page.locator(".waveform-canvas")).toBeVisible();
+  await expect(page.locator(".rec-timer")).toBeVisible();
+
+  // Starter prompt populates textarea + LiveTranscriptPreview
+  await page.locator(".starter-chip").first().click();
+  await expect(page.locator(".live-preview")).toContainText("Draft ready");
+
+  // Failed turn shows InlineErrorBanner with requestId and Retry
+  await page.getByRole("button", { name: /Spar with me/i }).click();
+  await expect(page.locator(".inline-error")).toContainText("req-err-1");
+  await page.locator(".inline-error").getByRole("button", { name: "Retry" }).click();
+
+  // Turn 1 reveals ScoreRadarChart, MetricBarGroup, RebuttalAudioPlayer, SparringTurnTimeline
+  await expect(page.locator("[data-round='1']")).toBeVisible();
+  await expect(page.locator("[data-round='1'] .radar-svg")).toBeVisible();
+  await expect(page.locator("[data-round='1'] .metric-bars")).toBeVisible();
+  await expect(page.locator("[data-round='1'] .rebuttal-audio")).toBeVisible();
+  await expect(page.locator(".turn-timeline")).toContainText("T1");
+
+  // Turn 2 adds AnswerDiffHighlighter comparing previous vs current answer
+  await page.getByRole("textbox", { name: "Your answer" }).fill("I improved p99 latency 40 percent with caching.");
+  await page.getByRole("button", { name: /Spar with me/i }).click();
+  await expect(page.locator("[data-round='2']")).toBeVisible();
+  await page.locator("[data-round='2'] .answer-diff-summary").click();
+  await expect(page.locator("[data-round='2'] .diff-add").first()).toBeVisible();
+
+  // SessionSummaryModal opens with averages and closes on Escape
+  await page.getByRole("button", { name: "Summary", exact: true }).click();
+  const modal = page.getByRole("dialog");
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("2 turns completed");
+  await expect(modal.locator(".radar-svg")).toBeVisible();
+  await expect(modal.locator(".metric-bars")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+});

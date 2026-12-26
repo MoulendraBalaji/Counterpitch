@@ -8,7 +8,7 @@ CounterPitch lets you practice high-stakes conversations by voice. You pick a sc
 ## Stack
 - **Frontend:** Vite + React + TypeScript (strict), CSS variables, `@react-three/fiber` (orb)
 - **API:** Vercel serverless functions in `/api`
-- **State:** Upstash Redis (sessions, conversation, scores, rate limits) — 1h TTL
+- **State:** Supabase Postgres (`cp_sessions`, `cp_rate_limits`, atomic `cp_check_rate_limit` RPC, RLS locked to `service_role`) — 1h TTL
 - **Validation:** zod
 - **AI:** Sarvam AI (STT, chat, TTS) via a single server-side client
 - **Tests:** Vitest (unit) + Playwright (e2e)
@@ -22,7 +22,7 @@ CounterPitch lets you practice high-stakes conversations by voice. You pick a sc
 ## Security model
 - Sarvam API key is **server-only** (`SARVAM_API_SUBSCRIPTION_KEY`, never `VITE_`).
 - Every request is validated: method, Origin, content-type, body size, zod schema, session, rate limit.
-- Sessions: random ID in a signed `HttpOnly; Secure; SameSite=Strict` cookie. Conversation and scores live in Redis (1h expiry). Browser-sent history/scores are never trusted.
+- Sessions: random ID in a signed `HttpOnly; Secure; SameSite=Strict` cookie. Conversation and scores live in Supabase Postgres (1h expiry, RLS enabled with no public policies). Browser-sent history/scores are never trusted.
 - Model/transcript output is treated as untrusted text — never rendered as HTML.
 - Responses are safe JSON with a request ID; no stack traces.
 - Security headers set in `vercel.json` (strict CSP, HSTS, nosniff, referrer, frame-ancestors none, microphone=(self)).
@@ -30,7 +30,7 @@ CounterPitch lets you practice high-stakes conversations by voice. You pick a sc
 ## Reliability
 - Every external call has a timeout and a typed error.
 - Sarvam client: at most 2 retries with backoff + jitter for 429/503 (obeys `Retry-After`), no retry for 402, circuit breaker.
-- Redis down => paid calls refused (fail closed).
+- Supabase down => paid calls refused (fail closed).
 - `SARVAM_MOCK=1` serves deterministic mock responses for tests/dev without spending credits.
 
 ## Local setup
@@ -40,7 +40,7 @@ CounterPitch lets you practice high-stakes conversations by voice. You pick a sc
 4. Run checks: `npm run typecheck && npm run lint && npm test && npm run build`
 
 ## Environment variables
-See `.env.example`. Required for real mode: `SARVAM_API_SUBSCRIPTION_KEY`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `SESSION_SECRET`, `APP_ORIGIN`.
+See `.env.example`. Required for real mode: `SARVAM_API_SUBSCRIPTION_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SESSION_SECRET`, `APP_ORIGIN`.
 
 ## Tests
 - `tests/unit/` — request wrapper, session, limits, Sarvam client, schema validation.

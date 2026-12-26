@@ -81,7 +81,12 @@ async function postJson<TOutput>(path: string, input: unknown, schema: { safePar
   return parsed.data;
 }
 
-export async function bootstrapSession(): Promise<boolean> {
+export interface SessionBootstrapResult {
+  ok: boolean;
+  createdAt: number | null;
+}
+
+export async function bootstrapSession(): Promise<SessionBootstrapResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => { controller.abort(); }, 10_000);
   try {
@@ -92,9 +97,14 @@ export async function bootstrapSession(): Promise<boolean> {
       body: "{}",
       signal: controller.signal,
     });
-    return res.ok;
+    if (!res.ok) return { ok: false, createdAt: null };
+    const data: unknown = await res.json().catch(() => null);
+    if (typeof data === "object" && data !== null && "createdAt" in data && typeof (data as { createdAt?: unknown }).createdAt === "number") {
+      return { ok: true, createdAt: (data as { createdAt: number }).createdAt };
+    }
+    return { ok: true, createdAt: Date.now() };
   } catch {
-    return false;
+    return { ok: false, createdAt: null };
   } finally {
     clearTimeout(timer);
   }

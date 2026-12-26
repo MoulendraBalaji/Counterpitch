@@ -64,7 +64,7 @@ export default withJsonHandler(
     const modelOut = validated.data;
     const score = clampScore(modelOut.score);
 
-    // Persist the turn server-side (scores/history in Redis).
+    // Persist the turn server-side (scores/history in Supabase).
     await appendTurn(session.id, { role: "user", content: body.answer }, undefined, body.scenario);
     await appendTurn(session.id, { role: "assistant", content: modelOut.rebuttal }, score, body.scenario);
 

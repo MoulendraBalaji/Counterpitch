@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 
 const required = [
   "SARVAM_API_SUBSCRIPTION_KEY",
-  "UPSTASH_REDIS_REST_URL",
-  "UPSTASH_REDIS_REST_TOKEN",
+  "SUPABASE_URL",
+  "SUPABASE_SERVICE_ROLE_KEY",
   "SESSION_SECRET",
   "APP_ORIGIN",
 ];

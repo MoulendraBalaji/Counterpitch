@@ -204,7 +204,7 @@ export function withJsonHandler<TBody>(
       }
 
       // Spend gate before paid Sarvam calls (enforces kill switch + daily cap + shared bucket).
-      // Fails closed when Redis is unavailable.
+      // Fails closed when Supabase is unavailable.
       if (options.sarvamBucket) {
         await spendGateOrThrow(options.sarvamBucket, requestId);
       }

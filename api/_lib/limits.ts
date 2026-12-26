@@ -1,7 +1,7 @@
 import type { VercelRequest } from "./vercel-types.js";
 import { AppError } from "./errors.js";
 import { getEnv, isKillSwitchOn } from "./env.js";
-import { requireRedisForPaidCalls } from "./redis.js";
+import { requireStoreForPaidCalls } from "./supabase.js";
 import { readHeader } from "./request.js";
 
 export interface RateLimitResult {
@@ -10,23 +10,6 @@ export interface RateLimitResult {
   resetSec: number;
   limit: number;
 }
-
-const RATE_LIMIT_LUA = `
-local key = KEYS[1]
-local limit = tonumber(ARGV[1])
-local windowSec = tonumber(ARGV[2])
-local current = redis.call("INCR", key)
-if current == 1 then
-  redis.call("EXPIRE", key, windowSec)
-end
-local ttl = redis.call("TTL", key)
-if ttl < 0 then ttl = windowSec end
-local remaining = limit - current
-if remaining < 0 then remaining = 0 end
-local allowed = 0
-if current <= limit then allowed = 1 end
-return {allowed, remaining, ttl}
-`;
 
 function utcDayKey(): string {
   const d = new Date();
@@ -48,10 +31,9 @@ export function getClientIp(req: VercelRequest): string {
 }
 
 async function runFixedWindowLimit(key: string, max: number, windowSec: number): Promise<RateLimitResult> {
-  const redis = await requireRedisForPaidCalls();
-  const result = await redis.eval<[number, number], [number, number, number]>(RATE_LIMIT_LUA, [key], [max, windowSec]);
-  const [allowed, remaining, resetSec] = result;
-  return { allowed: allowed === 1, remaining, resetSec, limit: max };
+  const store = await requireStoreForPaidCalls();
+  const result = await store.checkRateLimit(key, max, windowSec);
+  return { allowed: result.allowed, remaining: result.remaining, resetSec: result.resetSec, limit: max };
 }
 
 export async function rateLimitOrThrow(opts: {
@@ -85,7 +67,7 @@ function bucketMax(bucket: SarvamBucket): number {
 
 /**
  * Enforces (1) kill switch, (2) global daily cap, (3) per-API shared bucket.
- * MUST be called before any paid Sarvam call. Fails closed if Redis is down.
+ * MUST be called before any paid Sarvam call. Fails closed if Supabase is down.
  */
 export async function spendGateOrThrow(bucket: SarvamBucket, requestId: string): Promise<void> {
   if (isKillSwitchOn()) {
@@ -97,7 +79,6 @@ export async function spendGateOrThrow(bucket: SarvamBucket, requestId: string):
   }
 
   const env = getEnv();
-  // Global daily cap (shared across all users) â€” spend guard.
   const dayKey = `spend:daily:${utcDayKey()}`;
   const daily = await runFixedWindowLimit(dayKey, env.DAILY_GLOBAL_CAP, 60 * 60 * 24);
   if (!daily.allowed) {
@@ -110,7 +91,6 @@ export async function spendGateOrThrow(bucket: SarvamBucket, requestId: string):
     });
   }
 
-  // Per-API shared bucket (conservative, below dashboard limit).
   const bucketKey = `spend:bucket:${bucket}`;
   const bucketResult = await runFixedWindowLimit(bucketKey, bucketMax(bucket), env.SARVAM_BUCKET_WINDOW_SEC);
   if (!bucketResult.allowed) {
@@ -122,4 +102,3 @@ export async function spendGateOrThrow(bucket: SarvamBucket, requestId: string):
     });
   }
 }
-

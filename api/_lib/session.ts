@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "./vercel-types.js";
 import { getEnv } from "./env.js";
 import { hmacSha256Hex, timingSafeEqualHex } from "./crypto.js";
-import { getRedisOrMemory, requireRedisForPaidCalls } from "./redis.js";
+import { getStoreOrMemory, requireStoreForPaidCalls } from "./supabase.js";
 import { AppError } from "./errors.js";
 import { readHeader } from "./request.js";
 import { SessionStateSchema, type SessionState, type Score, type ScenarioKind } from "../../src/schemas/api.js";
@@ -17,7 +17,6 @@ function signSessionId(id: string, secret: string): string {
 }
 
 function makeSessionId(): string {
-  // 16 bytes random + uuid for uniqueness/entropy.
   return `${randomUUID()}.${randomBytes(16).toString("hex")}`;
 }
 
@@ -53,16 +52,11 @@ export function parseCookies(header: string | string[] | undefined): Record<stri
 }
 
 function shouldUseSecureCookie(req?: VercelRequest): boolean {
-  // Secure when in production / https. On localhost dev allow non-secure.
   if (process.env.NODE_ENV === "production") return true;
   if (process.env.VERCEL === "1") return true;
   const p = req ? readHeader(req, "x-forwarded-proto") : undefined;
   if (p === "https") return true;
   return false;
-}
-
-function sessionKey(id: string): string {
-  return `sess:${id}`;
 }
 
 function emptySession(id: string): SessionRecord {
@@ -87,7 +81,6 @@ export function verifySessionCookieValue(value: string): string | null {
   const id = value.slice(0, lastDot);
   const sig = value.slice(lastDot + 1);
   if (!id || !sig) return null;
-  // Basic shape check: uuid.hex
   if (!/^[a-f0-9-]{36}\.[a-f0-9]{32}$/i.test(id)) return null;
   const expected = signSessionId(id, env.SESSION_SECRET);
   if (!timingSafeEqualHex(sig, expected)) return null;
@@ -104,7 +97,6 @@ export function setSessionCookie(res: VercelResponse, sessionId: string, req?: V
 }
 
 export function touchSessionCookie(res: VercelResponse, sessionId: string, req?: VercelRequest): void {
-  // Re-issue cookie with fresh Max-Age.
   setSessionCookie(res, sessionId, req);
 }
 
@@ -115,18 +107,13 @@ export async function getSession(req: VercelRequest): Promise<SessionRecord | nu
   const id = verifySessionCookieValue(raw);
   if (!id) return null;
 
-  const redis = getRedisOrMemory();
-  if (!redis) {
-    // No redis available: cannot load session state. Fail closed for stateful ops.
-    // But for "get or create" flows the caller will handle.
-    return null;
-  }
+  const store = getStoreOrMemory();
+  if (!store) return null;
   try {
-    const data = await redis.get<unknown>(sessionKey(id));
+    const data = await store.getSessionRecord(id);
     if (!data) return null;
     const parsed = SessionStateSchema.safeParse(data);
     if (!parsed.success) return null;
-    // Ensure id matches signed cookie (defense in depth).
     if (parsed.data.id !== id) return null;
     return parsed.data;
   } catch {
@@ -135,22 +122,21 @@ export async function getSession(req: VercelRequest): Promise<SessionRecord | nu
 }
 
 export async function createSession(res: VercelResponse, req?: VercelRequest): Promise<SessionRecord> {
-  const redis = await requireRedisForPaidCalls();
+  const store = await requireStoreForPaidCalls();
   const id = makeSessionId();
   const record = emptySession(id);
-  await redis.set(sessionKey(id), record, { ex: SESSION_TTL_SEC });
+  await store.upsertSessionRecord(record, SESSION_TTL_SEC);
   setSessionCookie(res, id, req);
   return record;
 }
 
 export async function saveSession(record: SessionRecord): Promise<void> {
-  const redis = await requireRedisForPaidCalls();
-  // Re-validate shape before persisting.
+  const store = await requireStoreForPaidCalls();
   const parsed = SessionStateSchema.safeParse(record);
   if (!parsed.success) {
     throw new AppError({ code: "internal_error", status: 500, message: "Invalid session state.", expose: false });
   }
-  await redis.set(sessionKey(record.id), parsed.data, { ex: SESSION_TTL_SEC });
+  await store.upsertSessionRecord(parsed.data, SESSION_TTL_SEC);
 }
 
 export async function appendTurn(
@@ -159,8 +145,8 @@ export async function appendTurn(
   score?: Score,
   scenario?: ScenarioKind,
 ): Promise<SessionRecord> {
-  const redis = await requireRedisForPaidCalls();
-  const data = await redis.get<unknown>(sessionKey(sessionId));
+  const store = await requireStoreForPaidCalls();
+  const data = await store.getSessionRecord(sessionId);
   if (!data) {
     throw new AppError({ code: "unauthorized", status: 401, message: "Session expired. Start again." });
   }
@@ -174,16 +160,16 @@ export async function appendTurn(
     scores: score ? [...parsed.data.scores, score].slice(-20) : parsed.data.scores,
     scenario: scenario ?? parsed.data.scenario,
   };
-  await redis.set(sessionKey(sessionId), next, { ex: SESSION_TTL_SEC });
+  await store.upsertSessionRecord(next, SESSION_TTL_SEC);
   return next;
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {
-  const redis = getRedisOrMemory();
-  if (!redis) {
+  const store = getStoreOrMemory();
+  if (!store) {
     throw new AppError({ code: "service_unavailable", status: 503, message: "Session store is unavailable." });
   }
-  await redis.del(sessionKey(sessionId));
+  await store.deleteSessionRecord(sessionId);
 }
 
 export function clearSessionCookie(res: VercelResponse, req?: VercelRequest): void {
@@ -193,4 +179,3 @@ export function clearSessionCookie(res: VercelResponse, req?: VercelRequest): vo
   });
   res.setHeader("Set-Cookie", cookie);
 }
-

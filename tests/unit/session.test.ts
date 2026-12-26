@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetEnvForTests } from "../../api/_lib/env.ts";
-import { resetMemoryRedis } from "../../api/_lib/redis.ts";
+import { resetMemoryStore } from "../../api/_lib/supabase.ts";
 import {
   appendTurn,
   createSession,
@@ -15,10 +15,10 @@ function setup(): void {
   process.env.APP_ORIGIN = "http://localhost:5173";
   process.env.SESSION_SECRET = "test-secret-at-least-16-chars-long-123456";
   process.env.SARVAM_MOCK = "1";
-  process.env.UPSTASH_REDIS_REST_URL = "";
-  process.env.UPSTASH_REDIS_REST_TOKEN = "";
+  process.env.SUPABASE_URL = "";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "";
   resetEnvForTests();
-  resetMemoryRedis();
+  resetMemoryStore();
 }
 
 describe("sessions", () => {
@@ -40,7 +40,7 @@ describe("sessions", () => {
     expect(cookie).toContain("Max-Age=3600");
   });
 
-  it("stores conversation and scores in Redis with 1h expiry", async () => {
+  it("stores conversation and scores in Supabase with 1h expiry", async () => {
     const mock = makeResponse();
     const created = await createSession(mock.res);
     const cookie = mock.headers["set-cookie"]?.split(";")[0];
@@ -61,9 +61,9 @@ describe("sessions", () => {
     expect(loaded?.scores[0]?.total).toBe(14);
     expect(loaded?.scenario).toBe("interview");
 
-    // Redis key has 1h expiry
-    const { getMemoryRedis } = await import("../../api/_lib/redis.ts");
-    const keyCheck = await getMemoryRedis().ttl(`sess:${created.id}`);
+    // Stored session has 1h expiry
+    const { getMemoryStore } = await import("../../api/_lib/supabase.ts");
+    const keyCheck = getMemoryStore().getSessionTtlForTests(created.id);
     expect(keyCheck).toBeGreaterThan(3500);
     expect(keyCheck).toBeLessThanOrEqual(3600);
   });

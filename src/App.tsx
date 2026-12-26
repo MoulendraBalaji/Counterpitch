@@ -5,16 +5,27 @@ import { useTheme } from "./hooks/useTheme";
 import { useRecorder } from "./hooks/useRecorder";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { OrbCanvas } from "./components/OrbCanvas";
-import { AudioPlayer } from "./components/AudioPlayer";
 import { TopBar } from "./components/TopBar";
 import { OpponentPicker } from "./components/OpponentPicker";
 import { GuidedRun } from "./components/GuidedRun";
 import { CountdownRing } from "./components/CountdownRing";
 import { TurnTracker } from "./components/TurnTracker";
+import { WaveformVisualizer } from "./components/WaveformVisualizer";
+import { RecordingTimerBar } from "./components/RecordingTimerBar";
+import { InlineErrorBanner } from "./components/InlineErrorBanner";
+import { LiveTranscriptPreview } from "./components/LiveTranscriptPreview";
+import { ScoreRadarChart } from "./components/ScoreRadarChart";
+import { MetricBarGroup } from "./components/MetricBarGroup";
+import { RebuttalAudioPlayer } from "./components/RebuttalAudioPlayer";
+import { AnswerDiffHighlighter } from "./components/AnswerDiffHighlighter";
+import { OpponentPersonaBadge } from "./components/OpponentPersonaBadge";
+import { SparringTurnTimeline } from "./components/SparringTurnTimeline";
+import { SessionExpiryPill } from "./components/SessionExpiryPill";
+import { EmptyStatePromptCard } from "./components/EmptyStatePromptCard";
+import { SessionSummaryModal } from "./components/SessionSummaryModal";
 import {
   Button,
   ConfirmDialog,
-  EmptyState,
   HintDrawer,
   LanguagePicker,
   MicButton,
@@ -49,6 +60,11 @@ interface Round {
   response: TurnResponse;
 }
 
+interface ErrorState {
+  message: string;
+  requestId: string | null;
+}
+
 function readGuidedDone(): boolean {
   try {
     return window.localStorage.getItem(GUIDED_KEY) === "1";
@@ -71,6 +87,7 @@ export function App(): ReactElement {
   const online = useOnlineStatus();
   const answerRef = useRef<HTMLTextAreaElement | null>(null);
   const roundIdRef = useRef(1);
+  const roundRefs = useRef<Map<number, HTMLElement>>(new Map());
 
   const [phase, setPhase] = useState<Phase>(() => (readGuidedDone() ? "entry" : "guided"));
   const [scenario, setScenario] = useState<ScenarioKind>("interview");
@@ -79,24 +96,32 @@ export function App(): ReactElement {
   const [answer, setAnswer] = useState("");
   const [firstQuestion, setFirstQuestion] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorState | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [streamedStage, setStreamedStage] = useState<TurnStage | null>(null);
+  const [sessionCreatedAt, setSessionCreatedAt] = useState<number | null>(null);
 
   useEffect(() => {
-    void bootstrapSession().then((ok) => {
-      if (!ok) setNotice({ message: "Could not start a session. Check your connection and reload.", state: "error" });
+    void bootstrapSession().then((res) => {
+      if (!res.ok) {
+        setNotice({ message: "Could not start a session. Check your connection and reload.", state: "error" });
+      } else {
+        setSessionCreatedAt(res.createdAt);
+      }
     });
   }, []);
 
   async function transcribeClip(autoStopped: boolean): Promise<void> {
     setError(null);
     setBusy(true);
+    setTranscribing(true);
     setStatus(autoStopped ? "28 seconds up — transcribing your answer…" : "Transcribing your answer…");
     try {
       const clip = await recorder.stop();
@@ -109,9 +134,17 @@ export function App(): ReactElement {
       setStatus("Got it. Review your answer, then spar.");
       setNotice({ message: "Transcript ready.", state: "success" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not transcribe audio.");
+      if (err instanceof ApiClientError) {
+        setError({ message: err.message, requestId: err.requestId });
+      } else {
+        setError({
+          message: err instanceof Error ? err.message : "Could not transcribe audio.",
+          requestId: null,
+        });
+      }
       setStatus(null);
     } finally {
+      setTranscribing(false);
       setBusy(false);
     }
   }
@@ -128,8 +161,7 @@ export function App(): ReactElement {
     });
   }
 
-  async function handleSubmit(ev: FormEvent): Promise<void> {
-    ev.preventDefault();
+  async function submitAnswer(): Promise<void> {
     if (!answer.trim() || busy || !online) return;
     setError(null);
     setStatus("Your counterpart is thinking…");
@@ -157,9 +189,9 @@ export function App(): ReactElement {
         : { message: "New rebuttal and score ready.", state: "success" });
     } catch (err) {
       if (err instanceof ApiClientError) {
-        setError(`${err.message} (ref ${err.requestId})`);
+        setError({ message: err.message, requestId: err.requestId });
       } else {
-        setError("Something went wrong. Please try again.");
+        setError({ message: "Something went wrong. Please try again.", requestId: null });
       }
     } finally {
       setStreaming(false);
@@ -167,6 +199,11 @@ export function App(): ReactElement {
       setStatus(null);
       setBusy(false);
     }
+  }
+
+  async function handleSubmit(ev: FormEvent): Promise<void> {
+    ev.preventDefault();
+    await submitAnswer();
   }
 
   async function handleClearSession(): Promise<void> {
@@ -177,12 +214,17 @@ export function App(): ReactElement {
       setAnswer("");
       setRounds([]);
       setStatus(null);
-      await bootstrapSession();
+      setSummaryOpen(false);
+      const fresh = await bootstrapSession();
+      setSessionCreatedAt(fresh.ok ? fresh.createdAt : null);
       setConfirmOpen(false);
       setNotice({ message: "Session cleared. Ready for a fresh round.", state: "success" });
     } catch (err) {
       setConfirmOpen(false);
-      setError(err instanceof Error ? err.message : "Could not clear the session.");
+      setError({
+        message: err instanceof Error ? err.message : "Could not clear the session.",
+        requestId: null,
+      });
     } finally {
       setClearing(false);
     }
@@ -200,6 +242,15 @@ export function App(): ReactElement {
     setPhase("entry");
   }
 
+  function jumpToRound(roundId: number): void {
+    const el = roundRefs.current.get(roundId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    el.focus();
+  }
+
+  const currentDifficulty = DIFFICULTIES[pressure] ?? "standard";
+
   return (
     <>
       <a className="skip-link" href="#main">Skip to main content</a>
@@ -209,7 +260,11 @@ export function App(): ReactElement {
           toggleTheme={toggleTheme}
           extra={
             <>
+              <SessionExpiryPill createdAt={sessionCreatedAt} />
               <a className="icon-btn" href="/components">Components</a>
+              {phase === "practice" ? (
+                <Button label="Summary" variant="ghost" onClick={() => { setSummaryOpen(true); }} />
+              ) : null}
               {phase === "practice" ? (
                 <Button label="Pick opponent" variant="ghost" onClick={() => { setPhase("entry"); }} />
               ) : null}
@@ -273,6 +328,12 @@ export function App(): ReactElement {
                     Voice sparring for interviews, salary talks, and pitches. Say your answer out loud.
                     Get a sharp, realistic rebuttal and an honest score.
                   </p>
+                  <OpponentPersonaBadge
+                    scenario={scenario}
+                    difficulty={currentDifficulty}
+                    languageCode={languageCode}
+                    onSwitch={() => { setPhase("entry"); }}
+                  />
                 </div>
                 <div className="orb-wrap">
                   <OrbCanvas active={recorder.recording || busy} />
@@ -284,6 +345,14 @@ export function App(): ReactElement {
               </section>
 
               <TurnTracker waiting={busy} streaming={streaming} streamedStage={streamedStage} />
+              <SparringTurnTimeline
+                entries={rounds.map((r, i) => ({
+                  id: r.id,
+                  turnNumber: i + 1,
+                  totalScore: r.response.score.total,
+                }))}
+                onSelect={jumpToRound}
+              />
 
               <form className="grid" onSubmit={(ev) => { void handleSubmit(ev); }} aria-busy={busy}>
                 <section className="panel" aria-label="Your answer">
@@ -316,6 +385,18 @@ export function App(): ReactElement {
                     placeholder="Speak with the record button, or type what you would say…"
                     disabled={busy || !online}
                     onChange={(ev) => { setAnswer(ev.target.value); }}
+                  />
+
+                  <WaveformVisualizer active={recorder.recording} />
+                  <RecordingTimerBar active={recorder.recording} elapsedMs={recorder.elapsedMs} maxMs={RECORD_LIMIT_MS} />
+                  <LiveTranscriptPreview
+                    recording={recorder.recording}
+                    transcribing={transcribing}
+                    text={answer}
+                    onClear={() => {
+                      setAnswer("");
+                      answerRef.current?.focus();
+                    }}
                   />
 
                   <div style={{ marginTop: 12 }}>
@@ -354,36 +435,89 @@ export function App(): ReactElement {
                   </div>
                   <div className="status-slot" aria-live="polite">
                     {status ? <p className="status" role="status">{status}</p> : null}
-                    {recorder.error ? <p className="alert" role="alert">{recorder.error}</p> : null}
-                    {error ? <p className="alert" role="alert">{error}</p> : null}
+                    {recorder.error ? (
+                      <InlineErrorBanner message={recorder.error} />
+                    ) : null}
+                    {error ? (
+                      <InlineErrorBanner
+                        message={error.message}
+                        requestId={error.requestId}
+                        onRetry={answer.trim() && online && !busy ? () => { void submitAnswer(); } : undefined}
+                        onDismiss={() => { setError(null); }}
+                      />
+                    ) : null}
                     {!online ? <p className="status">Editing is paused while offline; your draft is kept.</p> : null}
                   </div>
                 </section>
 
                 <section className="panel" aria-label="Coach feedback" aria-live="polite">
-                  <h2>Your counterpart</h2>
+                  <div className="summary-modal-head" style={{ alignItems: "center" }}>
+                    <h2>Your counterpart</h2>
+                    {rounds.length > 0 ? (
+                      <Button label="View summary" variant="ghost" onClick={() => { setSummaryOpen(true); }} />
+                    ) : null}
+                  </div>
                   {rounds.length > 0 ? (
                     <div className="rounds">
-                      {rounds.map((round, i) => (
-                        <article className="round-card" key={round.id} data-round={i + 1}>
-                          <p className="ui-label">Turn {String(i + 1)}</p>
-                          <div className="bubble-stack">
-                            <TranscriptBubble role="user" label="Your answer" text={round.response.transcript} />
-                            <TranscriptBubble role="coach" label="Rebuttal" text={round.response.rebuttal} />
-                          </div>
-                          {round.response.coaching ? <p className="coaching">{round.response.coaching}</p> : null}
-                          <div style={{ marginTop: 16 }}>
-                            <Scorecard score={round.response.score} state="success" />
-                          </div>
-                          {round.response.audioBase64 && round.response.audioMime ? (
-                            <AudioPlayer audioBase64={round.response.audioBase64} mime={round.response.audioMime} />
-                          ) : (
-                            <p className="status" role="status">
-                              {round.response.audioWarning ?? "Audio narration is unavailable for this turn."}
-                            </p>
-                          )}
-                        </article>
-                      ))}
+                      {rounds.map((round, i) => {
+                        const prev = i > 0 ? rounds[i - 1] : null;
+                        const score = round.response.score;
+                        return (
+                          <article
+                            className="round-card"
+                            key={round.id}
+                            data-round={i + 1}
+                            tabIndex={-1}
+                            ref={(el) => {
+                              if (el) roundRefs.current.set(round.id, el);
+                              else roundRefs.current.delete(round.id);
+                            }}
+                          >
+                            <p className="ui-label">Turn {String(i + 1)}</p>
+                            <div className="bubble-stack">
+                              <TranscriptBubble role="user" label="Your answer" text={round.response.transcript} />
+                              <TranscriptBubble role="coach" label="Rebuttal" text={round.response.rebuttal} />
+                            </div>
+                            {prev ? (
+                              <AnswerDiffHighlighter
+                                previous={prev.response.transcript}
+                                current={round.response.transcript}
+                              />
+                            ) : null}
+                            {round.response.coaching ? <p className="coaching">{round.response.coaching}</p> : null}
+                            <div style={{ marginTop: 16 }}>
+                              <Scorecard score={score} state="success" />
+                            </div>
+                            <div className="round-analytics">
+                              <ScoreRadarChart
+                                values={{
+                                  clarity: score.clarity,
+                                  evidence: score.evidence,
+                                  empathy: score.empathy,
+                                  brevity: score.brevity,
+                                }}
+                                label={`Turn ${String(i + 1)} score balance`}
+                              />
+                              <MetricBarGroup
+                                values={{
+                                  clarity: score.clarity,
+                                  evidence: score.evidence,
+                                  empathy: score.empathy,
+                                  brevity: score.brevity,
+                                }}
+                                label={`Turn ${String(i + 1)} metrics`}
+                              />
+                            </div>
+                            {round.response.audioBase64 && round.response.audioMime ? (
+                              <RebuttalAudioPlayer audioBase64={round.response.audioBase64} mime={round.response.audioMime} />
+                            ) : (
+                              <p className="status" role="status">
+                                {round.response.audioWarning ?? "Audio narration is unavailable for this turn."}
+                              </p>
+                            )}
+                          </article>
+                        );
+                      })}
                     </div>
                   ) : null}
                   {busy ? (
@@ -395,17 +529,14 @@ export function App(): ReactElement {
                     </div>
                   ) : rounds.length === 0 ? (
                     <div style={{ marginTop: 14 }}>
-                      <EmptyState
-                        title="Ready to spar?"
-                        description="Pick a scenario, give your answer, and get a direct rebuttal plus a score across clarity, evidence, empathy, and brevity. Your session lives in Redis for one hour."
-                        action={
-                          <Button
-                            label="Focus your answer"
-                            variant="secondary"
-                            disabled={!online}
-                            onClick={() => { answerRef.current?.focus(); }}
-                          />
-                        }
+                      <EmptyStatePromptCard
+                        scenario={scenario}
+                        disabled={!online}
+                        onUsePrompt={(prompt) => {
+                          setAnswer(prompt);
+                          answerRef.current?.focus();
+                        }}
+                        onFocusAnswer={() => { answerRef.current?.focus(); }}
                       />
                     </div>
                   ) : null}
@@ -420,10 +551,20 @@ export function App(): ReactElement {
         </main>
       </div>
 
+      <SessionSummaryModal
+        open={summaryOpen}
+        rounds={rounds}
+        onClose={() => { setSummaryOpen(false); }}
+        onClearSession={() => {
+          setSummaryOpen(false);
+          setConfirmOpen(true);
+        }}
+      />
+
       <ConfirmDialog
         open={confirmOpen}
         title="Clear this session?"
-        description="Your conversation and scores will be removed from Redis. This cannot be undone."
+        description="Your conversation and scores will be removed from Supabase. This cannot be undone."
         confirmLabel="Clear session"
         loading={clearing}
         onCancel={() => { setConfirmOpen(false); }}

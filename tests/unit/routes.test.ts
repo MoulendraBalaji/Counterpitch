@@ -4,7 +4,7 @@ import turnHandler from "../../api/turn.ts";
 import transcribeHandler from "../../api/transcribe.ts";
 import healthHandler from "../../api/health.ts";
 import { resetEnvForTests } from "../../api/_lib/env.ts";
-import { resetMemoryRedis } from "../../api/_lib/redis.ts";
+import { resetMemoryStore } from "../../api/_lib/supabase.ts";
 import { TurnResponseSchema, TranscribeResponseSchema } from "../../src/schemas/api.ts";
 import { makeRequest, makeResponse, jsonBody } from "./helpers.ts";
 
@@ -14,8 +14,8 @@ function setup(): void {
   process.env.APP_ORIGIN = ORIGIN;
   process.env.SESSION_SECRET = "test-secret-at-least-16-chars-long-123456";
   process.env.SARVAM_MOCK = "1";
-  process.env.UPSTASH_REDIS_REST_URL = "";
-  process.env.UPSTASH_REDIS_REST_TOKEN = "";
+  process.env.SUPABASE_URL = "";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "";
   process.env.DAILY_GLOBAL_CAP = "100";
   process.env.KILL_SWITCH = "0";
   process.env.SARVAM_BUCKET_CHAT_MAX = "50";
@@ -23,7 +23,7 @@ function setup(): void {
   process.env.SARVAM_BUCKET_TTS_MAX = "50";
   process.env.RATE_LIMIT_SESSION_MAX = "30";
   resetEnvForTests();
-  resetMemoryRedis();
+  resetMemoryStore();
 }
 
 async function newCookie(): Promise<string> {

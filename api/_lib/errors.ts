@@ -60,8 +60,8 @@ export function toSafeError(err: unknown, requestId: string): { status: number; 
       },
     };
   }
-  // Redis unavailable / infra errors: fail closed without leaking details.
-  if (err instanceof Error && err.name === "RedisUnavailableError") {
+  // Database unavailable / infra errors: fail closed without leaking details.
+  if (err instanceof Error && err.name === "StoreUnavailableError") {
     return {
       status: 503,
       body: {

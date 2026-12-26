@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { withJsonHandler } from "../../api/_lib/http.ts";
-import { resetMemoryRedis } from "../../api/_lib/redis.ts";
+import { resetMemoryStore } from "../../api/_lib/supabase.ts";
 import { resetEnvForTests } from "../../api/_lib/env.ts";
 import { makeRequest, makeResponse, jsonBody } from "./helpers.ts";
 
@@ -11,14 +11,14 @@ function setupEnv(): void {
   process.env.APP_ORIGIN = ORIGIN;
   process.env.SESSION_SECRET = "test-secret-at-least-16-chars-long-123456";
   process.env.SARVAM_MOCK = "1";
-  process.env.UPSTASH_REDIS_REST_URL = "";
-  process.env.UPSTASH_REDIS_REST_TOKEN = "";
+  process.env.SUPABASE_URL = "";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "";
   process.env.RATE_LIMIT_SESSION_MAX = "3";
   process.env.DAILY_GLOBAL_CAP = "100";
   process.env.SARVAM_BUCKET_CHAT_MAX = "50";
   process.env.KILL_SWITCH = "0";
   resetEnvForTests();
-  resetMemoryRedis();
+  resetMemoryStore();
 }
 
 async function bootstrapCookie(): Promise<string> {
