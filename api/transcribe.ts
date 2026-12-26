@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { withJsonHandler, sendJson } from "./_lib/http.ts";
-import { getEnv } from "./_lib/env.ts";
-import { AppError } from "./_lib/errors.ts";
-import { transcribeAudio } from "./_lib/sarvam.ts";
-import { LanguageCodeSchema } from "../src/schemas/api.ts";
+import { withJsonHandler, sendJson } from "./_lib/http.js";
+import { getEnv } from "./_lib/env.js";
+import { AppError } from "./_lib/errors.js";
+import { transcribeAudio } from "./_lib/sarvam.js";
+import { LanguageCodeSchema } from "../src/schemas/api.js";
 
 /**
  * Accepts base64-encoded audio as JSON (fits the shared request wrapper:

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ScoreSchema, type Score, type ScenarioKind, type Difficulty } from "../../src/schemas/api.ts";
+import { ScoreSchema, type Score, type ScenarioKind, type Difficulty } from "../../src/schemas/api.js";
 
 export const ModelTurnOutputSchema = z.object({
   rebuttal: z.string().trim().min(1).max(900),

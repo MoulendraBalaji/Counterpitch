@@ -1,4 +1,4 @@
-import { withJsonHandler, sendJson } from "./_lib/http.ts";
+import { withJsonHandler, sendJson } from "./_lib/http.js";
 import { z } from "zod";
 
 export default withJsonHandler(

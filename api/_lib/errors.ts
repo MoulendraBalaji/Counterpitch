@@ -25,6 +25,7 @@ export class AppError extends Error {
   public readonly code: ErrorCode;
   public readonly status: number;
   public readonly expose: boolean;
+  public readonly causeValue?: unknown;
   public retryAfterSec?: number;
 
   constructor(opts: {
@@ -35,11 +36,12 @@ export class AppError extends Error {
     retryAfterSec?: number;
     cause?: unknown;
   }) {
-    super(opts.message, opts.cause !== undefined ? { cause: opts.cause } : undefined);
+    super(opts.message);
     this.name = "AppError";
     this.code = opts.code;
     this.status = opts.status;
     this.expose = opts.expose ?? true;
+    this.causeValue = opts.cause;
     this.retryAfterSec = opts.retryAfterSec;
   }
 }

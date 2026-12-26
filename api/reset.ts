@@ -1,5 +1,5 @@
-import { withJsonHandler, sendJson } from "./_lib/http.ts";
-import { clearSessionCookie, deleteSession } from "./_lib/session.ts";
+import { withJsonHandler, sendJson } from "./_lib/http.js";
+import { clearSessionCookie, deleteSession } from "./_lib/session.js";
 import { z } from "zod";
 
 export default withJsonHandler(

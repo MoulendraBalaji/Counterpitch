@@ -1,8 +1,8 @@
-import type { VercelRequest } from "./vercel-types.ts";
-import { AppError } from "./errors.ts";
-import { getEnv, isKillSwitchOn } from "./env.ts";
-import { requireRedisForPaidCalls } from "./redis.ts";
-import { readHeader } from "./request.ts";
+import type { VercelRequest } from "./vercel-types.js";
+import { AppError } from "./errors.js";
+import { getEnv, isKillSwitchOn } from "./env.js";
+import { requireRedisForPaidCalls } from "./redis.js";
+import { readHeader } from "./request.js";
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -97,7 +97,7 @@ export async function spendGateOrThrow(bucket: SarvamBucket, requestId: string):
   }
 
   const env = getEnv();
-  // Global daily cap (shared across all users) — spend guard.
+  // Global daily cap (shared across all users) â€” spend guard.
   const dayKey = `spend:daily:${utcDayKey()}`;
   const daily = await runFixedWindowLimit(dayKey, env.DAILY_GLOBAL_CAP, 60 * 60 * 24);
   if (!daily.allowed) {

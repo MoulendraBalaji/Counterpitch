@@ -1,11 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import type { VercelRequest, VercelResponse } from "./vercel-types.ts";
-import { getEnv } from "./env.ts";
-import { hmacSha256Hex, timingSafeEqualHex } from "./crypto.ts";
-import { getRedisOrMemory, requireRedisForPaidCalls } from "./redis.ts";
-import { AppError } from "./errors.ts";
-import { readHeader } from "./request.ts";
-import { SessionStateSchema, type SessionState, type Score, type ScenarioKind } from "../../src/schemas/api.ts";
+import type { VercelRequest, VercelResponse } from "./vercel-types.js";
+import { getEnv } from "./env.js";
+import { hmacSha256Hex, timingSafeEqualHex } from "./crypto.js";
+import { getRedisOrMemory, requireRedisForPaidCalls } from "./redis.js";
+import { AppError } from "./errors.js";
+import { readHeader } from "./request.js";
+import { SessionStateSchema, type SessionState, type Score, type ScenarioKind } from "../../src/schemas/api.js";
 
 const COOKIE_NAME = "cp_session";
 const SESSION_TTL_SEC = 60 * 60; // 1 hour

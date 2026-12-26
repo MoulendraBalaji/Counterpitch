@@ -1,5 +1,5 @@
 import { Redis } from "@upstash/redis";
-import { getEnv, isMockMode } from "./env.ts";
+import { getEnv, isMockMode } from "./env.js";
 
 export type RedisClient = Redis;
 

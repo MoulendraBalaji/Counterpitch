@@ -1,4 +1,4 @@
-import type { VercelRequest } from "./vercel-types.ts";
+import type { VercelRequest } from "./vercel-types.js";
 
 /** Narrow untyped Vercel request fields once, so downstream modules stay type-safe. */
 export function readHeader(req: VercelRequest, name: string): string | undefined {

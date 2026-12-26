@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { getEnv, isMockMode } from "./env.ts";
-import { AppError } from "./errors.ts";
+import { getEnv, isMockMode } from "./env.js";
+import { AppError } from "./errors.js";
 
 export interface SarvamTranscribeResult {
   transcript: string;

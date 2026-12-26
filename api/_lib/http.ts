@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { VercelRequest, VercelResponse } from "./vercel-types.ts";
+import type { VercelRequest, VercelResponse } from "./vercel-types.js";
 import type { z } from "zod";
-import { AppError, toSafeError } from "./errors.ts";
-import { getClientIp, rateLimitOrThrow, spendGateOrThrow } from "./limits.ts";
-import { createSession, getSession, touchSessionCookie, type SessionRecord } from "./session.ts";
-import { readHeader, readQuery, readRawBody } from "./request.ts";
+import { AppError, toSafeError } from "./errors.js";
+import { getClientIp, rateLimitOrThrow, spendGateOrThrow } from "./limits.js";
+import { createSession, getSession, touchSessionCookie, type SessionRecord } from "./session.js";
+import { readHeader, readQuery, readRawBody } from "./request.js";
 
 export interface JsonHandlerContext {
   req: VercelRequest;

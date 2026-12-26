@@ -1,5 +1,5 @@
-import { withJsonHandler, sendJson } from "./_lib/http.ts";
-import { getEnv, isMockMode } from "./_lib/env.ts";
+import { withJsonHandler, sendJson } from "./_lib/http.js";
+import { getEnv, isMockMode } from "./_lib/env.js";
 import { z } from "zod";
 
 export default withJsonHandler(

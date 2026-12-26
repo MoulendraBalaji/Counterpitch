@@ -1,10 +1,10 @@
-import { withJsonHandler, sendJson } from "./_lib/http.ts";
-import { TurnRequestSchema, type TurnResponse, TurnResponseSchema } from "../src/schemas/api.ts";
-import { chatComplete, synthesizeSpeech } from "./_lib/sarvam.ts";
-import { appendTurn } from "./_lib/session.ts";
-import { buildSystemPrompt, buildUserPrompt, extractJsonObject, ModelTurnOutputSchema, clampScore } from "./_lib/prompt.ts";
-import { AppError } from "./_lib/errors.ts";
-import { spendGateOrThrow } from "./_lib/limits.ts";
+import { withJsonHandler, sendJson } from "./_lib/http.js";
+import { TurnRequestSchema, type TurnResponse, TurnResponseSchema } from "../src/schemas/api.js";
+import { chatComplete, synthesizeSpeech } from "./_lib/sarvam.js";
+import { appendTurn } from "./_lib/session.js";
+import { buildSystemPrompt, buildUserPrompt, extractJsonObject, ModelTurnOutputSchema, clampScore } from "./_lib/prompt.js";
+import { AppError } from "./_lib/errors.js";
+import { spendGateOrThrow } from "./_lib/limits.js";
 
 export default withJsonHandler(
   {
