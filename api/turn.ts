@@ -1,7 +1,7 @@
 import { withJsonHandler, sendJson } from "./_lib/http.js";
 import { TurnRequestSchema, type TurnResponse, TurnResponseSchema } from "../src/schemas/api.js";
 import { chatComplete, synthesizeSpeech } from "./_lib/sarvam.js";
-import { appendTurn } from "./_lib/session.js";
+import { appendTurns } from "./_lib/session.js";
 import { buildSystemPrompt, buildUserPrompt, extractJsonObject, ModelTurnOutputSchema, clampScore } from "./_lib/prompt.js";
 import { AppError } from "./_lib/errors.js";
 import { spendGateOrThrow } from "./_lib/limits.js";
@@ -64,24 +64,35 @@ export default withJsonHandler(
     const modelOut = validated.data;
     const score = clampScore(modelOut.score);
 
-    // Persist the turn server-side (scores/history in Supabase).
-    await appendTurn(session.id, { role: "user", content: body.answer }, undefined, body.scenario);
-    await appendTurn(session.id, { role: "assistant", content: modelOut.rebuttal }, score, body.scenario);
+    // Persist both turns in one DB round-trip in parallel with TTS (still waits for both).
+    const persistPromise = appendTurns(
+      session.id,
+      [
+        { role: "user", content: body.answer },
+        { role: "assistant", content: modelOut.rebuttal },
+      ],
+      score,
+      body.scenario,
+    );
 
     // TTS: attempt after gating spend. If TTS fails, return text result with audio null
     // (UI shows explicit "audio unavailable" state) rather than discarding the scored text.
-    let audioBase64: string | null = null;
-    let audioMime: string | null = null;
-    let audioWarning: string | null = null;
-    try {
-      await spendGateOrThrow("tts", requestId);
-      const tts = await synthesizeSpeech({ text: modelOut.rebuttal, languageCode: body.languageCode });
-      audioBase64 = tts.audioBase64;
-      audioMime = tts.mime;
-    } catch {
-      console.error(`[turn] ${requestId} tts_unavailable`);
-      audioWarning = "Audio narration is unavailable for this turn. The written rebuttal and score are ready.";
-    }
+    const ttsPromise = (async (): Promise<{ audioBase64: string | null; audioMime: string | null; audioWarning: string | null }> => {
+      try {
+        await spendGateOrThrow("tts", requestId);
+        const tts = await synthesizeSpeech({ text: modelOut.rebuttal, languageCode: body.languageCode });
+        return { audioBase64: tts.audioBase64, audioMime: tts.mime, audioWarning: null };
+      } catch {
+        console.error(`[turn] ${requestId} tts_unavailable`);
+        return {
+          audioBase64: null,
+          audioMime: null,
+          audioWarning: "Audio narration is unavailable for this turn. The written rebuttal and score are ready.",
+        };
+      }
+    })();
+
+    const [, { audioBase64, audioMime, audioWarning }] = await Promise.all([persistPromise, ttsPromise]);
 
     const payload: TurnResponse = {
       requestId,

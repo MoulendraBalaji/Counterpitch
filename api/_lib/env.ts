@@ -9,7 +9,7 @@ const EnvSchema = z.object({
   SARVAM_BASE_URL: z.url().default("https://api.sarvam.ai"),
   SARVAM_STT_MODEL: z.string().default("saaras:v4"),
   SARVAM_TTS_MODEL: z.string().default("bulbul:v3"),
-  SARVAM_CHAT_MODEL: z.string().default("sarvam-105b"),
+  SARVAM_CHAT_MODEL: z.string().default("sarvam-105b-conversations"),
   SARVAM_CHAT_ENDPOINT: z.string().default("/v1/chat/completions"),
   SARVAM_MOCK: z.string().default("0"),
   SUPABASE_URL: z.string().optional().default(""),

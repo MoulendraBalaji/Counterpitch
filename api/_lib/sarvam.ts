@@ -105,6 +105,7 @@ function isNeverRetry(status: number): boolean {
 function mapSarvamError(api: SarvamApi, status: number, bodyText: string): AppError {
   // Do not leak upstream body.
   if (status === 400 || status === 422) {
+    console.error(`[sarvam] ${api} bad request ${String(status)} ${bodyText.slice(0, 120)}`);
     return new AppError({ code: "bad_request", status: 400, message: "The voice service could not process that request." });
   }
   if (status === 401 || status === 403) {

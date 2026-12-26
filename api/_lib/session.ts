@@ -139,9 +139,9 @@ export async function saveSession(record: SessionRecord): Promise<void> {
   await store.upsertSessionRecord(parsed.data, SESSION_TTL_SEC);
 }
 
-export async function appendTurn(
+export async function appendTurns(
   sessionId: string,
-  turn: { role: "user" | "assistant"; content: string },
+  entries: ReadonlyArray<{ role: "user" | "assistant"; content: string }>,
   score?: Score,
   scenario?: ScenarioKind,
 ): Promise<SessionRecord> {
@@ -154,14 +154,24 @@ export async function appendTurn(
   if (!parsed.success) {
     throw new AppError({ code: "unauthorized", status: 401, message: "Session invalid. Start again." });
   }
+  const sanitized = entries.map((t) => ({ role: t.role, content: t.content.slice(0, 1200) }));
   const next: SessionRecord = {
     ...parsed.data,
-    turns: [...parsed.data.turns, { role: turn.role, content: turn.content.slice(0, 1200) }].slice(-20),
+    turns: [...parsed.data.turns, ...sanitized].slice(-20),
     scores: score ? [...parsed.data.scores, score].slice(-20) : parsed.data.scores,
     scenario: scenario ?? parsed.data.scenario,
   };
   await store.upsertSessionRecord(next, SESSION_TTL_SEC);
   return next;
+}
+
+export async function appendTurn(
+  sessionId: string,
+  turn: { role: "user" | "assistant"; content: string },
+  score?: Score,
+  scenario?: ScenarioKind,
+): Promise<SessionRecord> {
+  return appendTurns(sessionId, [turn], score, scenario);
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {

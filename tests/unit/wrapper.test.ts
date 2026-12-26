@@ -195,6 +195,41 @@ describe("shared API request wrapper", () => {
     expect(wrongCt.statusCode).toBe(415);
   });
 
+  it("allows this project's VERCEL_URL while rejecting unrelated origins", async () => {
+    const prev = process.env.VERCEL_URL;
+    process.env.VERCEL_URL = "counterpitch-abc123-team.vercel.app";
+    try {
+      const handler = withJsonHandler(
+        { allowedMethods: ["POST"], requireSession: false, createSessionIfMissing: false },
+        ({ res }) => { res.status(200).end("{}"); },
+      );
+      const allowed = makeResponse();
+      await handler(
+        makeRequest({
+          method: "POST",
+          headers: { origin: "https://counterpitch-abc123-team.vercel.app", "content-type": "application/json" },
+          body: {},
+        }),
+        allowed.res,
+      );
+      expect(allowed.statusCode).toBe(200);
+
+      const other = makeResponse();
+      await handler(
+        makeRequest({
+          method: "POST",
+          headers: { origin: "https://unrelated-app.vercel.app", "content-type": "application/json" },
+          body: {},
+        }),
+        other.res,
+      );
+      expect(other.statusCode).toBe(403);
+    } finally {
+      if (prev === undefined) delete process.env.VERCEL_URL;
+      else process.env.VERCEL_URL = prev;
+    }
+  });
+
   it("issues signed HttpOnly Secure SameSite=Strict cookie in production", async () => {
     process.env.NODE_ENV = "production";
     const cookie = await bootstrapCookie();

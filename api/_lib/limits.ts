@@ -80,7 +80,12 @@ export async function spendGateOrThrow(bucket: SarvamBucket, requestId: string):
 
   const env = getEnv();
   const dayKey = `spend:daily:${utcDayKey()}`;
-  const daily = await runFixedWindowLimit(dayKey, env.DAILY_GLOBAL_CAP, 60 * 60 * 24);
+  const bucketKey = `spend:bucket:${bucket}`;
+  // Run daily cap and shared bucket checks in parallel (still fails closed before any paid call).
+  const [daily, bucketResult] = await Promise.all([
+    runFixedWindowLimit(dayKey, env.DAILY_GLOBAL_CAP, 60 * 60 * 24),
+    runFixedWindowLimit(bucketKey, bucketMax(bucket), env.SARVAM_BUCKET_WINDOW_SEC),
+  ]);
   if (!daily.allowed) {
     console.warn(`[spend] ${requestId} daily cap reached`);
     throw new AppError({
@@ -90,9 +95,6 @@ export async function spendGateOrThrow(bucket: SarvamBucket, requestId: string):
       retryAfterSec: daily.resetSec,
     });
   }
-
-  const bucketKey = `spend:bucket:${bucket}`;
-  const bucketResult = await runFixedWindowLimit(bucketKey, bucketMax(bucket), env.SARVAM_BUCKET_WINDOW_SEC);
   if (!bucketResult.allowed) {
     throw new AppError({
       code: "rate_limited",

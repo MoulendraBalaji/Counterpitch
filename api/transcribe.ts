@@ -5,6 +5,22 @@ import { AppError } from "./_lib/errors.js";
 import { transcribeAudio } from "./_lib/sarvam.js";
 import { LanguageCodeSchema } from "../src/schemas/api.js";
 
+const MIME_TO_EXT: Readonly<Record<string, { mime: string; ext: string }>> = {
+  "audio/wav": { mime: "audio/wav", ext: "wav" },
+  "audio/x-wav": { mime: "audio/wav", ext: "wav" },
+  "audio/wave": { mime: "audio/wav", ext: "wav" },
+  "audio/webm": { mime: "audio/webm", ext: "webm" },
+  "audio/ogg": { mime: "audio/ogg", ext: "ogg" },
+  "audio/opus": { mime: "audio/opus", ext: "opus" },
+  "audio/mp3": { mime: "audio/mpeg", ext: "mp3" },
+  "audio/mpeg": { mime: "audio/mpeg", ext: "mp3" },
+  "audio/mp4": { mime: "audio/mp4", ext: "m4a" },
+  "audio/x-m4a": { mime: "audio/mp4", ext: "m4a" },
+  "audio/m4a": { mime: "audio/mp4", ext: "m4a" },
+  "audio/aac": { mime: "audio/aac", ext: "aac" },
+  "audio/flac": { mime: "audio/flac", ext: "flac" },
+};
+
 /**
  * Accepts base64-encoded audio as JSON (fits the shared request wrapper:
  * method, origin, content-type, body size, zod, session, rate limit, spend gate).
@@ -16,12 +32,13 @@ const TranscribeAudioSchema = z.object({
     .string()
     .trim()
     .min(3)
-    .max(64)
-    .regex(/^audio\/(wav|webm|ogg|mp3|mpeg|mp4|aac|flac|opus|x-wav)$/, "Unsupported audio format."),
+    .max(128)
+    .transform((raw) => raw.split(";")[0]?.trim().toLowerCase() ?? "")
+    .refine((base) => base in MIME_TO_EXT, "Unsupported audio format."),
   audioBase64: z
     .string()
     .min(32, "Audio is empty.")
-    .max(7_000_000, "Audio clip is too long."),
+    .max(5_800_000, "Audio clip is too long."),
 });
 
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -31,11 +48,16 @@ export default withJsonHandler(
     allowedMethods: ["POST", "OPTIONS"],
     schema: TranscribeAudioSchema,
     requireSession: true,
-    maxBodyBytes: 7_200_000,
+    // Keep under Vercel's request size cap while fitting a 28s voice clip.
+    maxBodyBytes: 4_400_000,
     sarvamBucket: "stt",
     rateLimit: { max: 30, windowSec: 3600, scope: "both" },
   },
   async ({ res, requestId }, body) => {
+    const normalized = MIME_TO_EXT[body.mimeType];
+    if (!normalized) {
+      throw new AppError({ code: "bad_request", status: 400, message: "Unsupported audio format." });
+    }
     const compact = body.audioBase64.replace(/\s/g, "");
     if (!BASE64_RE.test(compact) || compact.length % 4 !== 0) {
       throw new AppError({ code: "bad_request", status: 400, message: "Invalid audio encoding." });
@@ -48,8 +70,8 @@ export default withJsonHandler(
 
     const result = await transcribeAudio({
       audio,
-      mimeType: body.mimeType,
-      fileName: `clip.${body.mimeType.split("/")[1] ?? "wav"}`,
+      mimeType: normalized.mime,
+      fileName: `clip.${normalized.ext}`,
       languageCode: body.languageCode,
     });
 

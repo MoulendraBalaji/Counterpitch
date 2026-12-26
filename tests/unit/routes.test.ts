@@ -150,4 +150,19 @@ describe("API routes end-to-end at the handler boundary", () => {
     expect(Number(second.headers["retry-after"])).toBeGreaterThan(0);
     expect(jsonBody(second).error?.code).toBe("rate_limited");
   });
+
+  it("normalizes browser audio MIME types with codecs on /api/transcribe", async () => {
+    const cookie = await newCookie();
+    const headers = { origin: ORIGIN, "content-type": "application/json", cookie, "x-forwarded-for": "10.2.0.4" };
+    const payload = "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=";
+
+    for (const mimeType of ["audio/webm;codecs=opus", "audio/x-m4a", "audio/mp3"]) {
+      const mock = makeResponse();
+      await transcribeHandler(
+        makeRequest({ method: "POST", headers, body: { languageCode: "en-IN", mimeType, audioBase64: payload } }),
+        mock.res,
+      );
+      expect(mock.statusCode).toBe(200);
+    }
+  });
 });

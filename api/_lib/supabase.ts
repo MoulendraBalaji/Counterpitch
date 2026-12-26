@@ -236,17 +236,16 @@ export function getStoreOrMemory(): DataStore | null {
 /**
  * Paid-call paths MUST use this (fail closed when Supabase is missing or unreachable in live mode).
  */
-export async function requireStoreForPaidCalls(): Promise<DataStore> {
+export function requireStoreForPaidCalls(): Promise<DataStore> {
   if (isMockMode()) {
     const s = getStoreOrMemory();
-    if (!s) throw new StoreUnavailableError("Store unavailable.");
-    return s;
+    if (!s) return Promise.reject(new StoreUnavailableError("Store unavailable."));
+    return Promise.resolve(s);
   }
   if (!hasSupabaseConfig()) {
-    throw new StoreUnavailableError("Supabase is not configured.");
+    return Promise.reject(new StoreUnavailableError("Supabase is not configured."));
   }
   if (!supabaseInstance) supabaseInstance = new SupabaseStore();
-  // Quick lightweight connectivity check before paid work.
-  await supabaseInstance.getSessionRecord("__health__");
-  return supabaseInstance;
+  // Actual RPC/upsert immediately after runs before any paid Sarvam call and fails closed if Supabase is down.
+  return Promise.resolve(supabaseInstance);
 }

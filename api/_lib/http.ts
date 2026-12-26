@@ -38,10 +38,20 @@ function getRequestId(req: VercelRequest): string {
 
 function getAllowedOrigins(): string[] {
   const raw = process.env.APP_ORIGIN ?? "";
-  return raw
+  const origins = raw
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
+  // Also allow this exact project's Vercel deployment URLs (never wildcard).
+  for (const host of [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+  ]) {
+    const clean = host?.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    if (clean) origins.push(`https://${clean}`);
+  }
+  return Array.from(new Set(origins));
 }
 
 function isOriginAllowed(req: VercelRequest): boolean {
