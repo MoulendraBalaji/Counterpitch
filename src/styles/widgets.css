@@ -115,6 +115,21 @@
   padding: 14px;
 }
 
+/* Never let flex compression squash cards or error banners on top of each other inside scroll panels. */
+.workspace-panel > * {
+  flex-shrink: 0;
+}
+
+.workspace-panel .status-slot {
+  position: relative;
+  z-index: 2;
+  min-height: 0;
+}
+
+.workspace-panel .status-slot .inline-error {
+  margin-top: 0;
+}
+
 /* QuestionCard: Deep Navy stage panel with small orb */
 .question-card {
   padding: 14px 16px;
@@ -842,21 +857,26 @@ textarea.answer--compact {
 
 /* Styles for the 13 interactive sparring widgets. */
 
-/* 1. WaveformVisualizer */
+/* 1. WaveformVisualizer — sleek gradient capsule voiceprint */
 .waveform-wrap {
   width: 100%;
-  height: 44px;
+  height: 48px;
   margin-top: 10px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--surface-2);
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--navy-light) 26%, var(--line));
+  background: color-mix(in srgb, var(--navy) 6%, var(--surface));
   display: flex;
   align-items: center;
+  position: relative;
+  overflow: hidden;
+  transition: border-color var(--motion) var(--ease-out), box-shadow var(--motion) var(--ease-out), background-color var(--motion) var(--ease-out);
 }
 
 .waveform-wrap[data-active="true"] {
-  border-color: var(--orb);
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--navy) 10%, var(--surface));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
 }
 
 .waveform-canvas {

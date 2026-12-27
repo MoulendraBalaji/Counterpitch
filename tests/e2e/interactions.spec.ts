@@ -23,6 +23,26 @@ test.describe("practice interactions", () => {
   });
 
   test("keeps interactive touch targets at least 44px", async ({ page }) => {
+    await page.route("/api/session", (route) => route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({ requestId: "req-s", sessionId: "s1", createdAt: Date.now() }),
+    }));
+    await page.route("/api/start", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        requestId: "req-start",
+        scenario: "interview",
+        difficulty: "standard",
+        languageCode: "en-IN",
+        question: "Walk me through a trade-off you handled.",
+        source: "picked",
+        audioBase64: null,
+        audioMime: null,
+        audioWarning: null,
+      }),
+    }));
     await page.setViewportSize({ width: 360, height: 780 });
     await page.goto("/");
     await page.getByRole("button", { name: /Start sparring/i }).click();

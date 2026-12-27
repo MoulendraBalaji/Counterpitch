@@ -48,6 +48,9 @@ button, input, select, textarea {
 .banner-slot {
   margin-top: 8px;
   flex: none;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 20;
 }
 
 .skip-link {

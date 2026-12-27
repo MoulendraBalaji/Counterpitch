@@ -146,7 +146,7 @@ test("turn tracker shows volley ball without fake stages, and surfaces real SSE 
   releaseJson();
   await expect(page.locator("[data-round='1']")).toBeVisible();
   await page.getByRole("tab", { name: "Scores" }).click();
-  await expect(page.locator("[data-round='1']").getByText("14/20")).toBeVisible();
+  await expect(page.locator("[data-round='1'] .scorecard-total")).toContainText("14/20");
 
   await page.getByRole("textbox", { name: "Your answer" }).fill("Latency dropped from 400ms to 180ms.");
   await page.getByRole("button", { name: /Spar with me/i }).click();
@@ -264,10 +264,19 @@ test("wires all 13 new sparring widgets to live actions and states", async ({ pa
   await page.locator(".starter-chip").first().click();
   await expect(page.locator(".live-preview")).toContainText("Draft ready");
 
-  // Failed turn shows InlineErrorBanner with requestId and Retry
+  // Failed turn shows InlineErrorBanner with requestId and Retry, without overlapping neighboring cards.
   await page.getByRole("button", { name: /Spar with me/i }).click();
-  await expect(page.locator(".inline-error")).toContainText("req-err-1");
-  await page.locator(".inline-error").getByRole("button", { name: "Retry" }).click();
+  const errBanner = page.locator(".inline-error");
+  await expect(errBanner).toContainText("req-err-1");
+  const errBox = await errBanner.boundingBox();
+  const txBox = await page.locator(".transcript-box").boundingBox();
+  const micBarBox = await page.locator(".mic-bar").boundingBox();
+  expect(errBox && txBox && micBarBox).toBeTruthy();
+  if (errBox && txBox && micBarBox) {
+    expect(errBox.y).toBeGreaterThanOrEqual(txBox.y + txBox.height - 1);
+    expect(errBox.y).toBeGreaterThanOrEqual(micBarBox.y + micBarBox.height - 1);
+  }
+  await errBanner.getByRole("button", { name: "Retry" }).click();
 
   // Turn 1 reveals RebuttalAudioPlayer (Reply), ScoreRadarChart & MetricBarGroup (Scores), and SparringTurnTimeline
   await expect(page.locator("[data-round='1']")).toBeVisible();

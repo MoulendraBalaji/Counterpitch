@@ -9,9 +9,9 @@ export interface WaveformVisualizerProps {
   label?: string;
 }
 
-const BAR_COUNT = 24;
+const BAR_COUNT = 32;
 
-/** Live voice waveform canvas. Caps DPR at 1.5, pauses while hidden/inactive, static when reduced-motion. */
+/** Symmetric gradient capsule voice visualizer. Caps DPR at 1.5, pauses while hidden/inactive, static under reduced motion. */
 export function WaveformVisualizer({
   active,
   level,
@@ -32,12 +32,14 @@ export function WaveformVisualizer({
     let height = 0;
     let last = performance.now();
 
-    const readColors = (): { bar: string; idle: string; hot: string } => {
+    const readColors = (): { brand: string; lightBlue: string; mint: string; coral: string; ghost: string } => {
       const s = getComputedStyle(document.documentElement);
       return {
-        bar: s.getPropertyValue("--orb").trim() || "#5468ff",
-        idle: s.getPropertyValue("--line").trim() || "rgba(27, 36, 100, 0.2)",
-        hot: s.getPropertyValue("--coral").trim() || "#e8431f",
+        brand: s.getPropertyValue("--brand").trim() || "#2563c9",
+        lightBlue: s.getPropertyValue("--navy-light").trim() || "#5790e6",
+        mint: s.getPropertyValue("--mint").trim() || "#0a7c65",
+        coral: s.getPropertyValue("--coral").trim() || "#c83214",
+        ghost: s.getPropertyValue("--ghost").trim() || "#d7dae1",
       };
     };
 
@@ -46,33 +48,71 @@ export function WaveformVisualizer({
       const rawLevel = level !== undefined
         ? level
         : Number(document.documentElement.style.getPropertyValue("--mic-level")) || 0;
-      const amp = reducedMotion ? (active ? 0.35 : 0.08) : Math.max(0.05, Math.min(1, rawLevel));
-      const t = now * 0.008;
-
-      ctx.clearRect(0, 0, width, height);
-      const gap = 4;
-      const barW = Math.max(2, (width - gap * (BAR_COUNT - 1)) / BAR_COUNT);
+      const amp = reducedMotion ? (active ? 0.42 : 0.14) : Math.max(0.08, Math.min(1, rawLevel));
+      const t = now * 0.0065;
       const midY = height / 2;
 
-      ctx.fillStyle = active ? (amp > 0.65 ? colors.hot : colors.bar) : colors.idle;
+      ctx.clearRect(0, 0, width, height);
+
+      // Subtle center hairline axis anchoring the voiceprint.
+      ctx.save();
+      ctx.strokeStyle = active ? colors.lightBlue : colors.ghost;
+      ctx.globalAlpha = active ? 0.4 : 0.55;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, midY);
+      ctx.lineTo(width, midY);
+      ctx.stroke();
+      ctx.restore();
+
+      // Horizontal gradient matching CounterPitch navy/blue/mint palette (coral on peak).
+      const grad = ctx.createLinearGradient(0, 0, width, 0);
+      if (active && amp > 0.72) {
+        grad.addColorStop(0, colors.brand);
+        grad.addColorStop(0.5, colors.coral);
+        grad.addColorStop(1, colors.brand);
+      } else if (active) {
+        grad.addColorStop(0, colors.brand);
+        grad.addColorStop(0.5, colors.lightBlue);
+        grad.addColorStop(1, colors.mint);
+      } else {
+        grad.addColorStop(0, colors.ghost);
+        grad.addColorStop(0.5, colors.lightBlue);
+        grad.addColorStop(1, colors.ghost);
+      }
+
+      const gap = Math.max(2, width < 180 ? 2.5 : 4);
+      const barW = Math.max(2, Math.min(4.5, (width - gap * (BAR_COUNT - 1)) / BAR_COUNT));
+      const totalW = BAR_COUNT * barW + (BAR_COUNT - 1) * gap;
+      const startX = (width - totalW) / 2;
+
+      ctx.fillStyle = grad;
       for (let i = 0; i < BAR_COUNT; i += 1) {
-        const edge = 1 - Math.abs((i - (BAR_COUNT - 1) / 2) / ((BAR_COUNT - 1) / 2)) * 0.55;
-        const wave = reducedMotion || !active
-          ? 0.65
-          : 0.45 + Math.abs(Math.sin(t + i * 0.55)) * 0.55;
-        const barH = Math.max(4, Math.round(amp * edge * wave * (height - 8)));
-        const x = i * (barW + gap);
+        const norm = (i / (BAR_COUNT - 1)) * 2 - 1; // -1..1
+        // Smooth bell envelope tallest in the center, tapering gracefully to the edges.
+        const envelope = Math.exp(-(norm * norm) * 2.2);
+        const harmonic = !active || reducedMotion
+          ? 0.55 + Math.abs(Math.sin(i * 0.75)) * 0.35
+          : 0.38 + Math.abs(Math.sin(t + i * 0.42)) * 0.42 + Math.abs(Math.cos(t * 1.6 - i * 0.27)) * 0.28;
+        const maxH = height - 6;
+        const idleFloor = 3.5;
+        const rawH = active ? amp * envelope * harmonic * maxH : envelope * harmonic * (height * 0.38);
+        const barH = Math.max(idleFloor, Math.min(maxH, rawH));
+
+        ctx.globalAlpha = active ? 0.58 + envelope * 0.42 : 0.38 + envelope * 0.34;
+        const x = startX + i * (barW + gap);
         const y = midY - barH / 2;
         ctx.beginPath();
-        ctx.roundRect(x, y, barW, barH, Math.min(4, barW / 2));
+        ctx.roundRect(x, y, barW, barH, barW / 2);
         ctx.fill();
       }
+      ctx.globalAlpha = 1;
     };
 
     const resize = (): void => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       width = canvas.clientWidth || 240;
-      height = canvas.clientHeight || 44;
+      height = canvas.clientHeight || 36;
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -102,7 +142,12 @@ export function WaveformVisualizer({
   }, [active, level, visible, reducedMotion]);
 
   return (
-    <div className="waveform-wrap" data-active={active ? "true" : "false"} role="img" aria-label={active ? `${label}: listening` : `${label}: idle`}>
+    <div
+      className="waveform-wrap"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label={active ? `${label}: listening` : `${label}: idle`}
+    >
       <canvas ref={canvasRef} className="waveform-canvas" aria-hidden="true" />
     </div>
   );

@@ -158,7 +158,7 @@ Counterpitch/
 - **Keyboard & Accessibility:** `R` to record/stop (paused while typing), `Ctrl+Enter` / `Cmd+Enter` to send, `Esc` to close dialogs/menus, focus-trapped full-screen landing menu overlay, `44 px` minimum touch targets, visible focus outlines, skip link, `aria-live` status slots, and `360 px` overflow-free responsive layout.
 
 <p align="center">
-  <img src="screenshots/entry-1280-light.png" alt="CounterPitch navy-hero landing page in light mode" width="90%" />
+  <img src="screenshots/components-1280-dark.png" alt="CounterPitch 20-component preview matrix in dark mode" width="90%" />
 </p>
 
 ---

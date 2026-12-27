@@ -19,7 +19,7 @@ const html = `<!doctype html>
       width: 1280px;
       height: 440px;
       overflow: hidden;
-      background: #ffffff;
+      background: transparent;
       font-family: "Onest", system-ui, sans-serif;
     }
     .banner {
@@ -302,6 +302,6 @@ const page = await context.newPage();
 await page.setContent(html, { waitUntil: "networkidle" });
 await page.evaluate(async () => { await document.fonts.ready; });
 await page.waitForTimeout(250);
-await page.screenshot({ path: OUT_FILE, omitBackground: false });
+await page.screenshot({ path: OUT_FILE, omitBackground: true });
 await browser.close();
 console.log("BANNER CREATED:", OUT_FILE);
