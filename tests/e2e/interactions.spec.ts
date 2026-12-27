@@ -44,6 +44,7 @@ test.describe("practice interactions", () => {
   test("slides the scenario tab highlight and keeps clear session dialog keyboard accessible", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: /Start sparring/i }).click();
+    await page.getByRole("button", { name: /Round settings/i }).click();
     const group = page.getByRole("group", { name: "Scenario" });
     const indicator = page.locator(".tabs-indicator");
     const before = await indicator.evaluate((el) => getComputedStyle(el).transform);
@@ -51,7 +52,8 @@ test.describe("practice interactions", () => {
     await expect(group.getByRole("button", { name: "Salary talk" })).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => indicator.evaluate((el) => getComputedStyle(el).transform)).not.toBe(before);
 
-    await page.getByRole("button", { name: "Clear session" }).click();
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await page.getByRole("menuitem", { name: "Clear session" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();

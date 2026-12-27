@@ -11,14 +11,17 @@ test("renders entry screen, enters practice, switches theme, and keeps controls 
   await expect(page.getByRole("heading", { name: /Practice the answer/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /Spar with me/i })).toBeDisabled();
 
-  await page.getByRole("button", { name: /Dark mode/i }).click();
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("menuitem", { name: /Dark mode/i }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
-  await page.getByRole("button", { name: /Light mode/i }).click();
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("menuitem", { name: /Light mode/i }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
   await page.getByRole("textbox", { name: "Your answer" }).fill("I led a migration that reduced downtime by 30 percent.");
   await expect(page.getByRole("button", { name: /Spar with me/i })).toBeEnabled();
+  await page.getByRole("button", { name: /Round settings/i }).click();
   await expect(page.getByRole("group", { name: "Scenario" }).getByRole("button", { name: "Interview" }))
     .toHaveAttribute("aria-pressed", "true");
 });

@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 import type { Difficulty, LanguageCode, ScenarioKind, TurnResponse, TurnStage } from "./schemas/api";
-import { ApiClientError, bootstrapSession, resetSession, sendAudio, sendTurn } from "./services/api";
+import { LANGUAGES } from "./schemas/languages";
+import { ApiClientError, bootstrapSession, resetSession, sendAudio, sendTurn, startRound } from "./services/api";
 import { useTheme } from "./hooks/useTheme";
 import { useRecorder } from "./hooks/useRecorder";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
-import { OrbCanvas } from "./components/OrbCanvas";
 import { TopBar } from "./components/TopBar";
 import { OpponentPicker } from "./components/OpponentPicker";
 import { GuidedRun } from "./components/GuidedRun";
+import { QuestionCard } from "./components/QuestionCard";
 import { CountdownRing } from "./components/CountdownRing";
 import { TurnTracker } from "./components/TurnTracker";
 import { WaveformVisualizer } from "./components/WaveformVisualizer";
@@ -45,10 +46,12 @@ const SCENARIOS: ReadonlyArray<{ value: ScenarioKind; label: string }> = [
 ];
 
 const DIFFICULTIES: ReadonlyArray<Difficulty> = ["warm", "standard", "hard"];
+const DIFF_LABEL: Record<Difficulty, string> = { warm: "Warm", standard: "Standard", hard: "Hard" };
 const RECORD_LIMIT_MS = 28_000;
 const GUIDED_KEY = "cp-guided-done";
 
 type Phase = "guided" | "entry" | "practice";
+type FeedbackTab = "reply" | "scores" | "compare";
 
 interface Notice {
   message: string;
@@ -87,19 +90,29 @@ export function App(): ReactElement {
   const online = useOnlineStatus();
   const answerRef = useRef<HTMLTextAreaElement | null>(null);
   const roundIdRef = useRef(1);
-  const roundRefs = useRef<Map<number, HTMLElement>>(new Map());
+  const startSeqRef = useRef(0);
+  const questionAudioKeyRef = useRef(1);
+  const roundKeyRef = useRef<string | null>(null);
 
   const [phase, setPhase] = useState<Phase>(() => (readGuidedDone() ? "entry" : "guided"));
   const [scenario, setScenario] = useState<ScenarioKind>("interview");
   const [pressure, setPressure] = useState(1);
   const [languageCode, setLanguageCode] = useState<LanguageCode>("en-IN");
   const [answer, setAnswer] = useState("");
-  const [firstQuestion, setFirstQuestion] = useState<string | null>(null);
+  const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
+  const [questionAudio, setQuestionAudio] = useState<{ base64: string; mime: string; key: number } | null>(null);
+  const [questionAudioWarning, setQuestionAudioWarning] = useState<string | null>(null);
+  const [questionSource, setQuestionSource] = useState<"opening" | "follow-up">("opening");
+  const [startingRound, setStartingRound] = useState(false);
+  const [sessionReady, setSessionReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<ErrorState | null>(null);
   const [rounds, setRounds] = useState<Round[]>([]);
+  const [selectedRoundId, setSelectedRoundId] = useState<number | null>(null);
+  const [feedbackTab, setFeedbackTab] = useState<FeedbackTab>("reply");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -108,15 +121,76 @@ export function App(): ReactElement {
   const [streamedStage, setStreamedStage] = useState<TurnStage | null>(null);
   const [sessionCreatedAt, setSessionCreatedAt] = useState<number | null>(null);
 
+  const currentDifficulty = DIFFICULTIES[pressure] ?? "standard";
+  const scenarioLabel = SCENARIOS.find((s) => s.value === scenario)?.label ?? scenario;
+  const languageLabel = LANGUAGES.find((l) => l.value === languageCode)?.label ?? languageCode;
+
   useEffect(() => {
     void bootstrapSession().then((res) => {
       if (!res.ok) {
         setNotice({ message: "Could not start a session. Check your connection and reload.", state: "error" });
       } else {
         setSessionCreatedAt(res.createdAt);
+        setSessionReady(true);
       }
     });
   }, []);
+
+  const loadOpeningQuestion = useCallback(async (opts: {
+    scenario: ScenarioKind;
+    difficulty: Difficulty;
+    languageCode: LanguageCode;
+    mode?: "pick" | "generate";
+  }): Promise<void> => {
+    if (!online) return;
+    const seq = ++startSeqRef.current;
+    setStartingRound(true);
+    setQuestionAudioWarning(null);
+    try {
+      const started = await startRound(opts);
+      if (seq !== startSeqRef.current) return;
+      setCurrentQuestion(started.question);
+      setQuestionSource("opening");
+      if (started.audioBase64 && started.audioMime) {
+        setQuestionAudio({
+          base64: started.audioBase64,
+          mime: started.audioMime,
+          key: questionAudioKeyRef.current++,
+        });
+      } else {
+        setQuestionAudio(null);
+      }
+      setQuestionAudioWarning(started.audioWarning);
+    } catch (err) {
+      if (seq !== startSeqRef.current) return;
+      setQuestionAudio(null);
+      if (err instanceof ApiClientError) {
+        setQuestionAudioWarning(err.message);
+      } else {
+        setQuestionAudioWarning("Could not load opening question audio.");
+      }
+    } finally {
+      if (seq === startSeqRef.current) setStartingRound(false);
+    }
+  }, [online]);
+
+  // Always land at the top when switching between guided, entry, and practice phases.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [phase]);
+
+  // Fetch and play the server-chosen opening question whenever a round starts in practice mode.
+  useEffect(() => {
+    if (phase !== "practice" || !sessionReady || !online) return;
+    const key = `${scenario}:${languageCode}`;
+    if (roundKeyRef.current === key) return;
+    roundKeyRef.current = key;
+    void loadOpeningQuestion({
+      scenario,
+      difficulty: currentDifficulty,
+      languageCode,
+    });
+  }, [phase, sessionReady, online, scenario, languageCode, currentDifficulty, loadOpeningQuestion]);
 
   async function transcribeClip(autoStopped: boolean): Promise<void> {
     setError(null);
@@ -172,7 +246,7 @@ export function App(): ReactElement {
       const response = await sendTurn(
         {
           scenario,
-          difficulty: DIFFICULTIES[pressure] ?? "standard",
+          difficulty: currentDifficulty,
           answer: answer.trim(),
           languageCode,
         },
@@ -183,6 +257,15 @@ export function App(): ReactElement {
       );
       const roundId = roundIdRef.current++;
       setRounds((prev) => [...prev.slice(-9), { id: roundId, response }]);
+      setSelectedRoundId(roundId);
+      setFeedbackTab("reply");
+      if (response.nextQuestion) {
+        setCurrentQuestion(response.nextQuestion);
+        setQuestionSource("follow-up");
+        // Avoid auto-playing two players simultaneously; latest round card holds the rebuttal audio.
+        setQuestionAudio(null);
+        setQuestionAudioWarning(null);
+      }
       setStatus(null);
       setNotice(response.audioWarning
         ? { message: response.audioWarning, state: "error" }
@@ -213,10 +296,18 @@ export function App(): ReactElement {
       await resetSession();
       setAnswer("");
       setRounds([]);
+      setSelectedRoundId(null);
+      setFeedbackTab("reply");
+      setCurrentQuestion(null);
+      setQuestionAudio(null);
+      setQuestionAudioWarning(null);
+      setQuestionSource("opening");
+      roundKeyRef.current = null;
       setStatus(null);
       setSummaryOpen(false);
       const fresh = await bootstrapSession();
       setSessionCreatedAt(fresh.ok ? fresh.createdAt : null);
+      setSessionReady(fresh.ok);
       setConfirmOpen(false);
       setNotice({ message: "Session cleared. Ready for a fresh round.", state: "success" });
     } catch (err) {
@@ -232,7 +323,9 @@ export function App(): ReactElement {
 
   function finishGuided(question: string): void {
     markGuidedDone();
-    setFirstQuestion(question);
+    setCurrentQuestion(question);
+    setQuestionSource("opening");
+    roundKeyRef.current = null;
     setPhase("practice");
     window.setTimeout(() => { answerRef.current?.focus(); }, 0);
   }
@@ -242,54 +335,47 @@ export function App(): ReactElement {
     setPhase("entry");
   }
 
-  function jumpToRound(roundId: number): void {
-    const el = roundRefs.current.get(roundId);
-    if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    el.focus();
-  }
-
-  const currentDifficulty = DIFFICULTIES[pressure] ?? "standard";
+  const selectedIndex = rounds.length > 0
+    ? Math.max(0, rounds.findIndex((r) => r.id === selectedRoundId))
+    : -1;
+  const activeRound = selectedIndex >= 0 ? rounds[selectedIndex] : null;
+  const previousRound = selectedIndex > 0 ? rounds[selectedIndex - 1] : null;
 
   return (
     <>
       <a className="skip-link" href="#main">Skip to main content</a>
-      <div className="shell">
+      <div className={phase === "practice" ? "shell shell--workspace" : "shell"}>
         <TopBar
+          compact={phase === "practice"}
           theme={theme}
           toggleTheme={toggleTheme}
-          extra={
-            <>
-              <SessionExpiryPill createdAt={sessionCreatedAt} />
-              <a className="icon-btn" href="/components">Components</a>
-              {phase === "practice" ? (
-                <Button label="Summary" variant="ghost" onClick={() => { setSummaryOpen(true); }} />
-              ) : null}
-              {phase === "practice" ? (
-                <Button label="Pick opponent" variant="ghost" onClick={() => { setPhase("entry"); }} />
-              ) : null}
-              <Button
-                label="Clear session"
-                variant="ghost"
-                disabled={busy || !online}
-                onClick={() => { setConfirmOpen(true); }}
-              />
-            </>
-          }
+          lead={phase === "practice" ? (
+            <OpponentPersonaBadge
+              scenario={scenario}
+              difficulty={currentDifficulty}
+              languageCode={languageCode}
+              onSwitch={() => { setPhase("entry"); }}
+            />
+          ) : null}
+          extra={<SessionExpiryPill createdAt={sessionCreatedAt} />}
+          onSummary={phase === "practice" ? () => { setSummaryOpen(true); } : undefined}
+          onPickOpponent={phase === "practice" ? () => { setPhase("entry"); } : undefined}
+          onClearSession={() => { setConfirmOpen(true); }}
+          clearDisabled={busy || !online}
         />
 
         {!online ? (
-          <div style={{ marginTop: 14 }}>
+          <div className="banner-slot">
             <Toast state="error" message="You're offline. Reconnect to spar — your last result stays visible." />
           </div>
         ) : null}
         {notice && online ? (
-          <div style={{ marginTop: 14 }}>
+          <div className="banner-slot">
             <Toast message={notice.message} state={notice.state} onDismiss={() => { setNotice(null); }} duration={4000} />
           </div>
         ) : null}
 
-        <main id="main">
+        <main id="main" className={phase === "practice" ? "workspace-main" : undefined}>
           {phase === "guided" ? (
             <GuidedRun
               scenario={scenario}
@@ -307,10 +393,16 @@ export function App(): ReactElement {
                 scenario={scenario}
                 onScenario={(next) => {
                   setScenario(next);
-                  setFirstQuestion(null);
+                  setCurrentQuestion(null);
+                  setQuestionAudio(null);
+                  roundKeyRef.current = null;
                 }}
                 languageCode={languageCode}
-                onLanguage={setLanguageCode}
+                onLanguage={(next) => {
+                  setLanguageCode(next);
+                  setQuestionAudio(null);
+                  roundKeyRef.current = null;
+                }}
                 onContinue={() => { setPhase("practice"); }}
               />
               <p className="replay-guide">
@@ -321,91 +413,113 @@ export function App(): ReactElement {
 
           {phase === "practice" ? (
             <>
-              <section className="hero" aria-labelledby="hero-title">
-                <div className="hero-copy">
-                  <h1 id="hero-title">Practice the answer <em>before</em> the moment.</h1>
-                  <p>
-                    Voice sparring for interviews, salary talks, and pitches. Say your answer out loud.
-                    Get a sharp, realistic rebuttal and an honest score.
-                  </p>
-                  <OpponentPersonaBadge
-                    scenario={scenario}
-                    difficulty={currentDifficulty}
-                    languageCode={languageCode}
-                    onSwitch={() => { setPhase("entry"); }}
-                  />
+              <h1 id="hero-title" className="sr-only">Practice the answer <em>before</em> the moment.</h1>
+
+              <div className="workspace-top-strip">
+                <div className="workspace-progress-row">
+                  <TurnTracker waiting={busy} streaming={streaming} streamedStage={streamedStage} />
+                  <button
+                    type="button"
+                    className="round-settings-toggle"
+                    aria-expanded={settingsOpen}
+                    aria-controls="round-settings-panel"
+                    onClick={() => { setSettingsOpen((prev) => !prev); }}
+                  >
+                    <span>Round settings</span>
+                    <span className="round-settings-meta">
+                      {scenarioLabel} · {DIFF_LABEL[currentDifficulty]} · {languageLabel}
+                    </span>
+                    <span aria-hidden="true" className="round-settings-chevron">
+                      {settingsOpen ? "▴" : "▾"}
+                    </span>
+                  </button>
                 </div>
-                <div className="orb-wrap">
-                  <OrbCanvas active={recorder.recording || busy} />
-                  <div className="orb-caption">
-                    <span>{recorder.recording ? "Listening…" : busy ? "Sparring…" : "Ready when you are"}</span>
-                    <span>1h private session</span>
+
+                {settingsOpen ? (
+                  <div id="round-settings-panel" className="round-settings-panel" role="region" aria-label="Round settings">
+                    <div className="round-settings-item">
+                      <span className="field-label">Scenario</span>
+                      <ScenarioTabs
+                        options={SCENARIOS}
+                        value={scenario}
+                        onChange={(next) => {
+                          setScenario(next);
+                          setCurrentQuestion(null);
+                          setQuestionAudio(null);
+                          roundKeyRef.current = null;
+                        }}
+                        disabled={busy || !online || recorder.recording}
+                      />
+                    </div>
+                    <div className="round-settings-item round-settings-item--wide">
+                      <TugBar value={pressure} onChange={setPressure} disabled={busy || !online} />
+                    </div>
+                    <div className="round-settings-item">
+                      <LanguagePicker value={languageCode} onChange={setLanguageCode} disabled={busy || !online || recorder.recording} />
+                    </div>
                   </div>
-                </div>
-              </section>
+                ) : null}
 
-              <TurnTracker waiting={busy} streaming={streaming} streamedStage={streamedStage} />
-              <SparringTurnTimeline
-                entries={rounds.map((r, i) => ({
-                  id: r.id,
-                  turnNumber: i + 1,
-                  totalScore: r.response.score.total,
-                }))}
-                onSelect={jumpToRound}
-              />
+                <SparringTurnTimeline
+                  entries={rounds.map((r, i) => ({
+                    id: r.id,
+                    turnNumber: i + 1,
+                    totalScore: r.response.score.total,
+                  }))}
+                  selectedId={activeRound?.id ?? null}
+                  onSelect={(roundId) => { setSelectedRoundId(roundId); }}
+                />
+              </div>
 
-              <form className="grid" onSubmit={(ev) => { void handleSubmit(ev); }} aria-busy={busy}>
-                <section className="panel" aria-label="Your answer">
-                  <span className="field-label">Scenario</span>
-                  <ScenarioTabs
-                    options={SCENARIOS}
-                    value={scenario}
-                    onChange={(next) => {
-                      setScenario(next);
-                      setFirstQuestion(null);
-                    }}
+              <form className="workspace-grid" onSubmit={(ev) => { void handleSubmit(ev); }} aria-busy={busy}>
+                <section className="panel workspace-panel workspace-panel--left" aria-label="Your answer">
+                  <QuestionCard
+                    question={currentQuestion}
+                    source={questionSource}
+                    startingRound={startingRound}
+                    orbActive={recorder.recording || busy}
+                    audio={questionAudio}
+                    audioWarning={questionAudioWarning}
                     disabled={busy || !online || recorder.recording}
-                  />
-
-                  <div style={{ marginTop: 16 }}>
-                    <TugBar value={pressure} onChange={setPressure} disabled={busy || !online} />
-                  </div>
-
-                  <div style={{ marginTop: 10 }}>
-                    <LanguagePicker value={languageCode} onChange={setLanguageCode} disabled={busy || !online || recorder.recording} />
-                  </div>
-
-                  <label className="field-label" htmlFor="answer" style={{ marginTop: 16 }}>Your answer</label>
-                  <textarea
-                    id="answer"
-                    ref={answerRef}
-                    className="answer"
-                    value={answer}
-                    maxLength={1200}
-                    placeholder="Speak with the record button, or type what you would say…"
-                    disabled={busy || !online}
-                    onChange={(ev) => { setAnswer(ev.target.value); }}
-                  />
-
-                  <WaveformVisualizer active={recorder.recording} />
-                  <RecordingTimerBar active={recorder.recording} elapsedMs={recorder.elapsedMs} maxMs={RECORD_LIMIT_MS} />
-                  <LiveTranscriptPreview
-                    recording={recorder.recording}
-                    transcribing={transcribing}
-                    text={answer}
-                    onClear={() => {
-                      setAnswer("");
-                      answerRef.current?.focus();
+                    onNewQuestion={() => {
+                      void loadOpeningQuestion({
+                        scenario,
+                        difficulty: currentDifficulty,
+                        languageCode,
+                        mode: "generate",
+                      });
                     }}
                   />
 
-                  <div style={{ marginTop: 12 }}>
-                    <HintDrawer title={firstQuestion ? "Your first question" : "Need a starting point?"} defaultOpen={Boolean(firstQuestion)}>
-                      {firstQuestion ?? "Lead with one concrete outcome, name the trade-off you handled, and keep it under 90 seconds."}
-                    </HintDrawer>
+                  <div className="transcript-box">
+                    <label className="field-label" htmlFor="answer" style={{ marginBottom: 4 }}>Your answer</label>
+                    <textarea
+                      id="answer"
+                      ref={answerRef}
+                      className="answer answer--compact"
+                      value={answer}
+                      maxLength={1200}
+                      placeholder="Speak with the mic button, or type what you would say…"
+                      disabled={busy || !online}
+                      onChange={(ev) => { setAnswer(ev.target.value); }}
+                    />
+                    <LiveTranscriptPreview
+                      folded
+                      recording={recorder.recording}
+                      transcribing={transcribing}
+                      text={answer}
+                      onClear={() => {
+                        setAnswer("");
+                        answerRef.current?.focus();
+                      }}
+                    />
+                    <div className="audio-meters-row">
+                      <WaveformVisualizer active={recorder.recording} />
+                      <RecordingTimerBar active={recorder.recording} elapsedMs={recorder.elapsedMs} maxMs={RECORD_LIMIT_MS} />
+                    </div>
                   </div>
 
-                  <div className="actions">
+                  <div className="mic-bar" role="region" aria-label="Record and send answer">
                     <div className="mic-action">
                       <CountdownRing
                         active={recorder.recording}
@@ -421,7 +535,7 @@ export function App(): ReactElement {
                         />
                       </CountdownRing>
                       <span className="mic-caption" aria-hidden="true">
-                        {recorder.recording ? "Stop & transcribe" : "Record answer"}
+                        {recorder.recording ? "Stop" : "Record"}
                       </span>
                     </div>
                     <Button
@@ -433,6 +547,7 @@ export function App(): ReactElement {
                       disabled={busy || !answer.trim() || !online}
                     />
                   </div>
+
                   <div className="status-slot" aria-live="polite">
                     {status ? <p className="status" role="status">{status}</p> : null}
                     {recorder.error ? (
@@ -448,104 +563,138 @@ export function App(): ReactElement {
                     ) : null}
                     {!online ? <p className="status">Editing is paused while offline; your draft is kept.</p> : null}
                   </div>
+
+                  <div className="left-extras">
+                    <HintDrawer title="Need a starting point?">
+                      Lead with one concrete outcome, name the trade-off you handled, and keep it under 90 seconds.
+                    </HintDrawer>
+                    <EmptyStatePromptCard
+                      scenario={scenario}
+                      disabled={!online || busy}
+                      onUsePrompt={(prompt) => {
+                        setAnswer(prompt);
+                        answerRef.current?.focus();
+                      }}
+                      onFocusAnswer={() => { answerRef.current?.focus(); }}
+                    />
+                  </div>
                 </section>
 
-                <section className="panel" aria-label="Coach feedback" aria-live="polite">
-                  <div className="summary-modal-head" style={{ alignItems: "center" }}>
-                    <h2>Your counterpart</h2>
-                    {rounds.length > 0 ? (
-                      <Button label="View summary" variant="ghost" onClick={() => { setSummaryOpen(true); }} />
+                <section className="panel workspace-panel workspace-panel--right" aria-label="Coach feedback" aria-live="polite">
+                  <div className="feedback-head">
+                    <div>
+                      <h2>Your counterpart</h2>
+                      {activeRound ? (
+                        <p className="feedback-sub">Turn {String(selectedIndex + 1)} of {String(rounds.length)}</p>
+                      ) : null}
+                    </div>
+                    {activeRound ? (
+                      <div className="turn-tabs" role="tablist" aria-label="Turn feedback view">
+                        {([
+                          { id: "reply", label: "Reply" },
+                          { id: "scores", label: "Scores" },
+                          { id: "compare", label: "Compare" },
+                        ] as const).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            className="turn-tab"
+                            aria-selected={feedbackTab === tab.id}
+                            onClick={() => { setFeedbackTab(tab.id); }}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
                     ) : null}
                   </div>
-                  {rounds.length > 0 ? (
-                    <div className="rounds">
-                      {rounds.map((round, i) => {
-                        const prev = i > 0 ? rounds[i - 1] : null;
-                        const score = round.response.score;
-                        return (
-                          <article
-                            className="round-card"
-                            key={round.id}
-                            data-round={i + 1}
-                            tabIndex={-1}
-                            ref={(el) => {
-                              if (el) roundRefs.current.set(round.id, el);
-                              else roundRefs.current.delete(round.id);
-                            }}
-                          >
-                            <p className="ui-label">Turn {String(i + 1)}</p>
-                            <div className="bubble-stack">
-                              <TranscriptBubble role="user" label="Your answer" text={round.response.transcript} />
-                              <TranscriptBubble role="coach" label="Rebuttal" text={round.response.rebuttal} />
-                            </div>
-                            {prev ? (
-                              <AnswerDiffHighlighter
-                                previous={prev.response.transcript}
-                                current={round.response.transcript}
-                              />
-                            ) : null}
-                            {round.response.coaching ? <p className="coaching">{round.response.coaching}</p> : null}
-                            <div style={{ marginTop: 16 }}>
-                              <Scorecard score={score} state="success" />
-                            </div>
-                            <div className="round-analytics">
-                              <ScoreRadarChart
-                                values={{
-                                  clarity: score.clarity,
-                                  evidence: score.evidence,
-                                  empathy: score.empathy,
-                                  brevity: score.brevity,
-                                }}
-                                label={`Turn ${String(i + 1)} score balance`}
-                              />
-                              <MetricBarGroup
-                                values={{
-                                  clarity: score.clarity,
-                                  evidence: score.evidence,
-                                  empathy: score.empathy,
-                                  brevity: score.brevity,
-                                }}
-                                label={`Turn ${String(i + 1)} metrics`}
-                              />
-                            </div>
-                            {round.response.audioBase64 && round.response.audioMime ? (
-                              <RebuttalAudioPlayer audioBase64={round.response.audioBase64} mime={round.response.audioMime} />
-                            ) : (
-                              <p className="status" role="status">
-                                {round.response.audioWarning ?? "Audio narration is unavailable for this turn."}
-                              </p>
-                            )}
-                          </article>
-                        );
-                      })}
-                    </div>
-                  ) : null}
+
                   {busy ? (
-                    <div style={{ marginTop: 14 }}>
+                    <div className="feedback-body">
                       <p className="status" role="status">Sparring… preparing your rebuttal and score.</p>
-                      <div style={{ marginTop: 14 }}>
+                      <div style={{ marginTop: 12 }}>
                         <Skeleton lines={4} height={16} label="Preparing your rebuttal" />
                       </div>
                     </div>
-                  ) : rounds.length === 0 ? (
-                    <div style={{ marginTop: 14 }}>
-                      <EmptyStatePromptCard
-                        scenario={scenario}
-                        disabled={!online}
-                        onUsePrompt={(prompt) => {
-                          setAnswer(prompt);
-                          answerRef.current?.focus();
-                        }}
-                        onFocusAnswer={() => { answerRef.current?.focus(); }}
-                      />
+                  ) : activeRound ? (
+                    <article
+                      className="round-card feedback-body"
+                      key={`${String(activeRound.id)}-${feedbackTab}`}
+                      data-round={selectedIndex + 1}
+                    >
+                      {feedbackTab === "reply" ? (
+                        <div role="tabpanel" aria-label="Reply">
+                          <p className="ui-label">Turn {String(selectedIndex + 1)}</p>
+                          {activeRound.response.question ? (
+                            <p className="round-question-ref">Q: {activeRound.response.question}</p>
+                          ) : null}
+                          <div className="bubble-stack">
+                            <TranscriptBubble role="user" label="Your answer" text={activeRound.response.transcript} />
+                            <TranscriptBubble role="coach" label="Rebuttal" text={activeRound.response.rebuttal} />
+                          </div>
+                          {activeRound.response.coaching ? <p className="coaching">{activeRound.response.coaching}</p> : null}
+                          {activeRound.response.audioBase64 && activeRound.response.audioMime ? (
+                            <RebuttalAudioPlayer audioBase64={activeRound.response.audioBase64} mime={activeRound.response.audioMime} />
+                          ) : (
+                            <p className="status" role="status">
+                              {activeRound.response.audioWarning ?? "Audio narration is unavailable for this turn."}
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+
+                      {feedbackTab === "scores" ? (
+                        <div role="tabpanel" aria-label="Scores">
+                          <Scorecard score={activeRound.response.score} state="success" />
+                          <div className="round-analytics">
+                            <ScoreRadarChart
+                              values={{
+                                clarity: activeRound.response.score.clarity,
+                                evidence: activeRound.response.score.evidence,
+                                empathy: activeRound.response.score.empathy,
+                                brevity: activeRound.response.score.brevity,
+                              }}
+                              label={`Turn ${String(selectedIndex + 1)} score balance`}
+                            />
+                            <MetricBarGroup
+                              values={{
+                                clarity: activeRound.response.score.clarity,
+                                evidence: activeRound.response.score.evidence,
+                                empathy: activeRound.response.score.empathy,
+                                brevity: activeRound.response.score.brevity,
+                              }}
+                              label={`Turn ${String(selectedIndex + 1)} metrics`}
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {feedbackTab === "compare" ? (
+                        <div role="tabpanel" aria-label="Compare">
+                          {previousRound ? (
+                            <AnswerDiffHighlighter
+                              previous={previousRound.response.transcript}
+                              current={activeRound.response.transcript}
+                            />
+                          ) : (
+                            <p className="status">
+                              Answer a second turn to compare word-by-word changes against your first attempt.
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+                    </article>
+                  ) : (
+                    <div className="feedback-empty">
+                      <p className="ui-label" style={{ margin: 0 }}>Waiting for your first answer</p>
+                      <p className="status" style={{ marginTop: 6 }}>
+                        Once you hit <strong>Spar with me</strong>, your rebuttal, coaching, audio reply, and score breakdown appear here.
+                      </p>
                     </div>
-                  ) : null}
+                  )}
                 </section>
               </form>
-
-              <p className="footer-note">
-                CounterPitch · Sarvam hackathon · Practice only — feedback is not a guarantee of outcome.
-              </p>
             </>
           ) : null}
         </main>

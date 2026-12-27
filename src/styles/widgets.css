@@ -1,3 +1,489 @@
+/* Compact workspace layout & responsive scrolling */
+.workspace-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.workspace-top-strip {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workspace-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.workspace-progress-row .turn-tracker {
+  flex: 1;
+  min-width: 240px;
+  margin-top: 0;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.workspace-progress-row .volley-track {
+  flex: 1;
+  min-width: 80px;
+  margin-top: 0;
+  height: 10px;
+}
+
+.workspace-progress-row .volley-ball {
+  width: 12px;
+  height: 12px;
+  top: -1px;
+}
+
+.workspace-progress-row .turn-status {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.round-settings-toggle {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  flex: none;
+  transition: border-color var(--motion) var(--ease-out);
+}
+
+.round-settings-toggle:hover {
+  border-color: var(--orb);
+}
+
+.round-settings-meta {
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.round-settings-chevron {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.round-settings-panel {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.round-settings-item {
+  min-width: 0;
+}
+
+.workspace-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 12px;
+}
+
+.workspace-panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+/* QuestionCard with small orb */
+.question-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--orb) 30%, var(--line));
+  border-left: 4px solid var(--orb);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.question-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.question-orb {
+  width: 60px;
+  height: 60px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  flex: none;
+}
+
+.question-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.question-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.question-card-head .ui-btn {
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  flex: none;
+}
+
+.question-card-text {
+  margin: 4px 0 0;
+  font-family: var(--font-head);
+  font-size: clamp(1rem, 1.6vw, 1.24rem);
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.question-card .rebuttal-audio {
+  margin-top: 2px;
+  padding: 8px 10px;
+}
+
+.question-card-warn {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+/* Folded transcript box */
+.transcript-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+textarea.answer--compact {
+  min-height: 78px;
+  max-height: 160px;
+  margin-top: 0;
+  padding: 10px;
+  background: var(--surface);
+}
+
+.live-preview--folded {
+  margin-top: 0;
+  padding: 4px 0 0;
+  border: 0;
+  background: transparent;
+}
+
+.live-preview-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.live-preview--folded .live-preview-clear {
+  margin-top: 0;
+  padding: 0 10px;
+}
+
+.audio-meters-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.audio-meters-row .waveform-wrap {
+  margin-top: 0;
+  height: 36px;
+}
+
+.audio-meters-row .waveform-canvas {
+  height: 28px;
+}
+
+.audio-meters-row .rec-timer {
+  margin-top: 0;
+}
+
+/* Mic bar (inline desktop, fixed bottom mobile) */
+.mic-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.mic-bar .mic-action {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.mic-bar .mic-caption {
+  position: static;
+  transform: none;
+}
+
+.mic-bar .countdown-host {
+  width: 68px;
+  height: 68px;
+}
+
+.mic-bar .mic-btn--round {
+  width: 52px;
+  height: 52px;
+  min-width: 52px;
+  min-height: 52px;
+}
+
+.mic-bar .mic-host:has(.mic-btn--round) .mic-ring {
+  width: 52px;
+  height: 52px;
+}
+
+.left-extras {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.left-extras .empty-prompt-card {
+  padding: 14px;
+  gap: 8px;
+}
+
+/* Right feedback panel tabs */
+.feedback-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.feedback-sub {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.turn-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.turn-tab {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.turn-tab[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(27, 36, 100, 0.1);
+}
+
+.feedback-body {
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.feedback-empty {
+  padding: 18px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.timeline-chip[aria-pressed="true"] {
+  border-color: var(--orb);
+  background: color-mix(in srgb, var(--orb) 12%, var(--surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--orb) 18%, transparent);
+}
+
+.topbar--compact .persona-badge {
+  margin-top: 0;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.round-question-ref {
+  margin: 4px 0 10px;
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+/* Desktop locked viewport height with internally scrolling panels */
+@media (min-width: 900px) {
+  .shell--workspace {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .workspace-panel {
+    height: 100%;
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 899px) {
+  .workspace-grid {
+    grid-template-columns: 1fr;
+  }
+  .round-settings-panel {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .shell--workspace {
+    padding: 8px 12px calc(112px + env(safe-area-inset-bottom));
+  }
+  .workspace-progress-row {
+    gap: 6px;
+  }
+  .workspace-progress-row .turn-tracker {
+    min-width: 0;
+    width: 100%;
+    padding: 6px 10px;
+  }
+  .workspace-progress-row .turn-stages {
+    gap: 8px;
+  }
+  .workspace-progress-row .turn-stage {
+    font-size: 0.78rem;
+    gap: 4px;
+  }
+  .workspace-progress-row .turn-stage-dot {
+    width: 20px;
+    height: 20px;
+    font-size: 0.7rem;
+  }
+  .workspace-progress-row .volley-track {
+    display: none;
+  }
+  .round-settings-toggle {
+    width: 100%;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 6px;
+  }
+  .round-settings-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.76rem;
+    max-width: 56vw;
+  }
+  .question-card-head {
+    flex-wrap: wrap;
+  }
+  .question-card-head .ui-label {
+    font-size: 0.68rem;
+  }
+  .question-orb {
+    width: 46px;
+    height: 46px;
+    border-radius: 10px;
+  }
+  .audio-meters-row {
+    grid-template-columns: 1fr;
+  }
+  .mic-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    padding: 8px 14px calc(10px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.12);
+    justify-content: space-between;
+  }
+  .mic-bar .ui-btn--primary {
+    flex: 1;
+  }
+  .topbar--compact .persona-badge {
+    min-height: 44px;
+    padding: 0 10px;
+  }
+  .topbar--compact .persona-badge-meta,
+  .topbar--compact .persona-badge-sep {
+    display: none;
+  }
+  .topbar--compact .expiry-pill {
+    padding: 4px 8px;
+    font-size: 0.72rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .workspace-panel {
+    padding: 12px;
+  }
+  .mic-bar {
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+  .mic-bar .mic-caption {
+    display: none;
+  }
+}
+
 /* Styles for the 13 interactive sparring widgets. */
 
 /* 1. WaveformVisualizer */

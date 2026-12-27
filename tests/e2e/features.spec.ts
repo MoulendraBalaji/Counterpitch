@@ -1,9 +1,23 @@
 import { expect, test } from "@playwright/test";
 
+const mockStart = (question: string) => ({
+  requestId: "req-start-1",
+  scenario: "interview",
+  difficulty: "standard",
+  languageCode: "en-IN",
+  question,
+  source: "picked",
+  audioBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=",
+  audioMime: "audio/wav",
+  audioWarning: null,
+});
+
 const mockTurn = (turnNumber: number, total: number) => ({
   requestId: `req-turn-${String(turnNumber)}`,
+  question: `Question ${String(turnNumber)}?`,
+  nextQuestion: `Follow-up question ${String(turnNumber + 1)}?`,
   transcript: `Answer number ${String(turnNumber)} with concrete impact.`,
-  rebuttal: `Pushback ${String(turnNumber)}: back up that claim with metrics.`,
+  rebuttal: `Pushback ${String(turnNumber)}: back up that claim with metrics. Follow-up question ${String(turnNumber + 1)}?`,
   coaching: `Coaching note ${String(turnNumber)}.`,
   score: {
     clarity: 4,
@@ -19,6 +33,17 @@ const mockTurn = (turnNumber: number, total: number) => ({
 });
 
 test("guided first run walks through all 3 steps and opens practice with the first question", async ({ page }) => {
+  await page.route("/api/session", (route) => route.fulfill({
+    status: 201,
+    contentType: "application/json",
+    body: JSON.stringify({ requestId: "req-s", sessionId: "s1", createdAt: Date.now() }),
+  }));
+  await page.route("/api/start", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify(mockStart("What number are you targeting, and what evidence makes you confident in it?")),
+  }));
+
   await page.goto("/");
   await expect(page.getByText(/Guided first run · Step 1 of 3/i)).toBeVisible();
 
@@ -36,8 +61,8 @@ test("guided first run walks through all 3 steps and opens practice with the fir
   await page.getByRole("button", { name: /Start sparring/i }).click();
 
   await expect(page.getByRole("heading", { name: /Practice the answer/i })).toBeVisible();
-  await expect(page.getByText(/Your first question/i)).toBeVisible();
-  await expect(page.getByText(/What number are you targeting/i)).toBeVisible();
+  await expect(page.getByTestId("current-question")).toContainText(/What number are you targeting/i);
+  await expect(page.getByLabel("Hear the question", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.localStorage.getItem("cp-guided-done"))).toBe("1");
 });
 
@@ -120,14 +145,20 @@ test("turn tracker shows volley ball without fake stages, and surfaces real SSE 
 
   releaseJson();
   await expect(page.locator("[data-round='1']")).toBeVisible();
+  await page.getByRole("tab", { name: "Scores" }).click();
   await expect(page.locator("[data-round='1']").getByText("14/20")).toBeVisible();
 
   await page.getByRole("textbox", { name: "Your answer" }).fill("Latency dropped from 400ms to 180ms.");
   await page.getByRole("button", { name: /Spar with me/i }).click();
 
-  await expect(page.locator("[data-round='1']")).toBeVisible();
   await expect(page.locator("[data-round='2']")).toBeVisible();
+  await page.getByRole("tab", { name: "Scores" }).click();
   await expect(page.locator("[data-round='2']").getByText("16/20")).toBeVisible();
+  // Selecting T1 in the timeline shows Turn 1; selecting T2 brings back Turn 2.
+  await page.locator(".turn-timeline").getByRole("button", { name: /Show turn 1/i }).click();
+  await expect(page.locator("[data-round='1']")).toBeVisible();
+  await page.locator(".turn-timeline").getByRole("button", { name: /Show turn 2/i }).click();
+  await expect(page.locator("[data-round='2']")).toBeVisible();
 });
 
 test("press ripple spawns on button press and switches off under reduced motion", async ({ page, browser }) => {
@@ -188,6 +219,11 @@ test("wires all 13 new sparring widgets to live actions and states", async ({ pa
     contentType: "application/json",
     body: JSON.stringify({ requestId: "req-s", sessionId: "s1", createdAt: Date.now() - 60_000 }),
   }));
+  await page.route("/api/start", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify(mockStart("Walk me through a hard trade-off under a tight deadline.")),
+  }));
 
   let call = 0;
   await page.route("/api/turn", async (route) => {
@@ -233,22 +269,26 @@ test("wires all 13 new sparring widgets to live actions and states", async ({ pa
   await expect(page.locator(".inline-error")).toContainText("req-err-1");
   await page.locator(".inline-error").getByRole("button", { name: "Retry" }).click();
 
-  // Turn 1 reveals ScoreRadarChart, MetricBarGroup, RebuttalAudioPlayer, SparringTurnTimeline
+  // Turn 1 reveals RebuttalAudioPlayer (Reply), ScoreRadarChart & MetricBarGroup (Scores), and SparringTurnTimeline
   await expect(page.locator("[data-round='1']")).toBeVisible();
+  await expect(page.getByTestId("current-question")).toContainText("Follow-up question 2?");
+  await expect(page.locator("[data-round='1'] .rebuttal-audio")).toBeVisible();
+  await page.getByRole("tab", { name: "Scores" }).click();
   await expect(page.locator("[data-round='1'] .radar-svg")).toBeVisible();
   await expect(page.locator("[data-round='1'] .metric-bars")).toBeVisible();
-  await expect(page.locator("[data-round='1'] .rebuttal-audio")).toBeVisible();
   await expect(page.locator(".turn-timeline")).toContainText("T1");
 
-  // Turn 2 adds AnswerDiffHighlighter comparing previous vs current answer
+  // Turn 2 adds AnswerDiffHighlighter under Compare tab comparing previous vs current answer
   await page.getByRole("textbox", { name: "Your answer" }).fill("I improved p99 latency 40 percent with caching.");
   await page.getByRole("button", { name: /Spar with me/i }).click();
   await expect(page.locator("[data-round='2']")).toBeVisible();
+  await page.getByRole("tab", { name: "Compare" }).click();
   await page.locator("[data-round='2'] .answer-diff-summary").click();
   await expect(page.locator("[data-round='2'] .diff-add").first()).toBeVisible();
 
-  // SessionSummaryModal opens with averages and closes on Escape
-  await page.getByRole("button", { name: "Summary", exact: true }).click();
+  // SessionSummaryModal opens from top bar menu with averages and closes on Escape
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("menuitem", { name: "Summary", exact: true }).click();
   const modal = page.getByRole("dialog");
   await expect(modal).toBeVisible();
   await expect(modal).toContainText("2 turns completed");
@@ -256,4 +296,42 @@ test("wires all 13 new sparring widgets to live actions and states", async ({ pa
   await expect(modal.locator(".metric-bars")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(modal).toHaveCount(0);
+});
+
+test("keeps current question, mic, and Send visible above the fold at 1366x720 and 390x844", async ({ browser }) => {
+  for (const vp of [{ width: 1366, height: 720 }, { width: 390, height: 844 }]) {
+    const context = await browser.newContext({ viewport: vp });
+    await context.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
+    const page = await context.newPage();
+    await page.route("/api/session", (route) => route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({ requestId: "req-s", sessionId: "s1", createdAt: Date.now() }),
+    }));
+    await page.route("/api/start", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(mockStart("Walk me through a project where you made a hard trade-off under a tight deadline.")),
+    }));
+
+    await page.goto("/");
+    await page.getByRole("button", { name: /Start sparring/i }).click();
+    await expect(page.getByTestId("current-question")).toContainText("hard trade-off");
+
+    const qBox = await page.getByTestId("current-question").boundingBox();
+    const micBox = await page.locator(".mic-btn--round").boundingBox();
+    const sendBox = await page.getByRole("button", { name: /Spar with me/i }).boundingBox();
+    expect(qBox, `${String(vp.width)}x${String(vp.height)} question`).not.toBeNull();
+    expect(micBox, `${String(vp.width)}x${String(vp.height)} mic`).not.toBeNull();
+    expect(sendBox, `${String(vp.width)}x${String(vp.height)} send`).not.toBeNull();
+    if (qBox && micBox && sendBox) {
+      expect(qBox.y).toBeGreaterThanOrEqual(0);
+      expect(qBox.y + qBox.height).toBeLessThanOrEqual(vp.height);
+      expect(micBox.y).toBeGreaterThanOrEqual(0);
+      expect(micBox.y + micBox.height).toBeLessThanOrEqual(vp.height);
+      expect(sendBox.y).toBeGreaterThanOrEqual(0);
+      expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(vp.height);
+    }
+    await context.close();
+  }
 });
