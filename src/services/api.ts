@@ -121,6 +121,9 @@ export interface TurnStreamHooks {
 export async function sendTurn(input: TurnRequest, hooks?: TurnStreamHooks): Promise<TurnResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => { controller.abort(); }, 35_000);
+  const idempotencyKey = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `turn-${String(Date.now())}-${Math.random().toString(36).slice(2, 12)}`;
   let res: Response;
   try {
     try {
@@ -129,6 +132,7 @@ export async function sendTurn(input: TurnRequest, hooks?: TurnStreamHooks): Pro
         credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
           Accept: "application/json, text/event-stream",
         },
         body: JSON.stringify(input),

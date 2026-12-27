@@ -14,6 +14,19 @@ export interface JsonHandlerContext {
   ip: string;
 }
 
+export interface RateLimitConfig {
+  /** Namespace segment (e.g. "turn", "stt", "session", "health"). */
+  route?: string;
+  /** Max requests per window (legacy fallback when ipMax/sessionMax omitted). */
+  max?: number;
+  /** Per-IP max per window (sized for shared networks / offices / campuses). */
+  ipMax?: number;
+  /** Strict per-session max per window. */
+  sessionMax?: number;
+  windowSec: number;
+  scope: "ip" | "session" | "both";
+}
+
 export interface JsonHandlerOptions<TBody> {
   allowedMethods: Array<"GET" | "POST" | "OPTIONS">;
   schema?: z.ZodType<TBody>;
@@ -25,7 +38,7 @@ export interface JsonHandlerOptions<TBody> {
   maxBodyBytes?: number;
   /** Which sarvam bucket to charge (also enforces global spend guard). */
   sarvamBucket?: "stt" | "tts" | "chat";
-  rateLimit?: { max: number; windowSec: number; scope: "ip" | "session" | "both" };
+  rateLimit?: RateLimitConfig;
 }
 
 const DEFAULT_MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES ?? "65536");
@@ -84,7 +97,6 @@ function assertContentTypeJson(req: VercelRequest): void {
 }
 
 async function readJsonBody(req: VercelRequest, maxBytes: number): Promise<unknown> {
-  // Vercel may have already parsed the body. Trust only if within size.
   const already = readRawBody(req);
   if (already !== null) {
     const raw = typeof already === "string" ? already : JSON.stringify(already);
@@ -102,7 +114,6 @@ async function readJsonBody(req: VercelRequest, maxBytes: number): Promise<unkno
     return already;
   }
 
-  // Fallback: read stream manually.
   const chunks: Buffer[] = [];
   let total = 0;
   await new Promise<void>((resolve, reject) => {
@@ -161,7 +172,7 @@ export function withJsonHandler<TBody>(
       if (corsOrigin) {
         res.setHeader("Access-Control-Allow-Origin", corsOrigin);
         res.setHeader("Access-Control-Allow-Credentials", "true");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Request-Id");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Request-Id, Idempotency-Key");
         res.setHeader("Access-Control-Allow-Methods", options.allowedMethods.join(", "));
         res.setHeader("Vary", "Origin");
       }
@@ -177,10 +188,28 @@ export function withJsonHandler<TBody>(
 
       const ip = getClientIp(req);
 
-      // Basic per-IP rate limit for all API calls (cheap guard before body read).
-      const baseLimit = options.rateLimit ?? { max: 60, windowSec: 3600, scope: "ip" as const };
+      const baseLimit = options.rateLimit ?? {
+        route: "default",
+        ipMax: Number(process.env.RATE_LIMIT_IP_MAX ?? "600"),
+        sessionMax: Number(process.env.RATE_LIMIT_SESSION_MAX ?? "30"),
+        windowSec: 3600,
+        scope: "ip" as const,
+      };
+      const route = baseLimit.route ?? "default";
+      const ipMax = baseLimit.ipMax ?? baseLimit.max ?? Number(process.env.RATE_LIMIT_IP_MAX ?? "600");
+      const sessionMax = Math.min(
+        baseLimit.sessionMax ?? baseLimit.max ?? 30,
+        Number(process.env.RATE_LIMIT_SESSION_MAX ?? "30"),
+      );
+
+      // Namespaced per-IP guard (route + window) before reading body.
       if (baseLimit.scope === "ip" || baseLimit.scope === "both") {
-        await rateLimitOrThrow({ key: `ip:${ip}`, max: baseLimit.max, windowSec: baseLimit.windowSec, requestId });
+        await rateLimitOrThrow({
+          key: `${route}:ip:${String(baseLimit.windowSec)}:${ip}`,
+          max: ipMax,
+          windowSec: baseLimit.windowSec,
+          requestId,
+        });
       }
 
       let body: unknown = undefined;
@@ -195,30 +224,16 @@ export function withJsonHandler<TBody>(
       const createIfMissing = options.createSessionIfMissing ?? false;
       let session: SessionRecord | null = await getSession(req);
       if (!session && createIfMissing) {
-        session = await createSession(res);
+        session = await createSession(res, req);
       }
       if (needsSession && !session) {
         throw new AppError({ code: "unauthorized", status: 401, message: "Session required. Start again." });
       }
       if (session) {
-        touchSessionCookie(res, session.id);
+        touchSessionCookie(res, session.id, req);
       }
 
-      if (session && (baseLimit.scope === "session" || baseLimit.scope === "both")) {
-        await rateLimitOrThrow({
-          key: `session:${session.id}`,
-          max: Math.min(baseLimit.max, Number(process.env.RATE_LIMIT_SESSION_MAX ?? "30")),
-          windowSec: baseLimit.windowSec,
-          requestId,
-        });
-      }
-
-      // Spend gate before paid Sarvam calls (enforces kill switch + daily cap + shared bucket).
-      // Fails closed when Supabase is unavailable.
-      if (options.sarvamBucket) {
-        await spendGateOrThrow(options.sarvamBucket, requestId);
-      }
-
+      // Validate body with zod BEFORE charging per-session limit, daily cap, or Sarvam bucket.
       let parsed: TBody;
       if (options.schema) {
         const result = options.schema.safeParse(body);
@@ -232,6 +247,21 @@ export function withJsonHandler<TBody>(
         parsed = body as TBody;
       }
 
+      if (session && (baseLimit.scope === "session" || baseLimit.scope === "both")) {
+        await rateLimitOrThrow({
+          key: `${route}:session:${String(baseLimit.windowSec)}:${session.id}`,
+          max: sessionMax,
+          windowSec: baseLimit.windowSec,
+          requestId,
+        });
+      }
+
+      // Spend gate before paid Sarvam calls (enforces kill switch + daily cap + shared bucket).
+      // Fails closed when Supabase is unavailable.
+      if (options.sarvamBucket) {
+        await spendGateOrThrow(options.sarvamBucket, requestId);
+      }
+
       await handler({ req, res, requestId, session: session as SessionRecord, ip }, parsed);
     } catch (err) {
       const safe = toSafeError(err, requestId);
@@ -241,4 +271,3 @@ export function withJsonHandler<TBody>(
     }
   };
 }
-

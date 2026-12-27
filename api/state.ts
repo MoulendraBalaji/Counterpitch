@@ -6,7 +6,7 @@ export default withJsonHandler(
     allowedMethods: ["GET", "OPTIONS"],
     schema: z.looseObject({}),
     requireSession: true,
-    rateLimit: { max: 120, windowSec: 60, scope: "ip" },
+    rateLimit: { route: "state", ipMax: 1200, windowSec: 60, scope: "ip" },
   },
   ({ res, requestId, session }) => {
     sendJson(res, 200, {

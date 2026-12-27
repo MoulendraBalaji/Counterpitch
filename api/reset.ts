@@ -8,7 +8,7 @@ export default withJsonHandler(
     schema: z.looseObject({}),
     requireSession: true,
     maxBodyBytes: 2048,
-    rateLimit: { max: 20, windowSec: 60, scope: "ip" },
+    rateLimit: { route: "reset", ipMax: 200, windowSec: 60, scope: "ip" },
   },
   async ({ req, res, requestId, session }) => {
     await deleteSession(session.id);

@@ -8,7 +8,7 @@ export default withJsonHandler(
     schema: z.looseObject({}),
     requireSession: false,
     createSessionIfMissing: false,
-    rateLimit: { max: 60, windowSec: 60, scope: "ip" },
+    rateLimit: { route: "health", ipMax: 1200, windowSec: 60, scope: "ip" },
   },
   ({ res, requestId }) => {
     const env = getEnv();

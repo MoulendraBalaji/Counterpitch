@@ -4,6 +4,11 @@
   "regions": ["bom1"],
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/turn.ts": { "maxDuration": 30 },
+    "api/transcribe.ts": { "maxDuration": 30 },
+    "api/*.ts": { "maxDuration": 15 }
+  },
   "rewrites": [
     { "source": "/((?!api/|assets/|favicon.svg|share-image.png|share-image.svg|404.html|404.css).*)", "destination": "/index.html" }
   ],

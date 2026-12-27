@@ -144,7 +144,7 @@ async function sarvamFetch(
   api: SarvamApi,
   path: string,
   init: RequestInit,
-  opts: { timeoutMs: number; maxRetries?: number },
+  opts: { timeoutMs: number; maxRetries?: number; deadlineMs?: number },
 ): Promise<Response> {
   if (circuitIsOpen(api)) {
     throw new AppError({ code: "service_unavailable", status: 503, message: "Voice service is temporarily unavailable. Please try again shortly." });
@@ -156,8 +156,14 @@ async function sarvamFetch(
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const remainingMs = opts.deadlineMs !== undefined ? opts.deadlineMs - Date.now() : opts.timeoutMs;
+    if (remainingMs <= 500) {
+      throw new AppError({ code: "upstream_timeout", status: 504, message: "The voice service took too long. Please try again." });
+    }
+    const callTimeoutMs = Math.min(opts.timeoutMs, remainingMs);
+
     try {
-      const res = await fetchWithTimeout(url, init, opts.timeoutMs);
+      const res = await fetchWithTimeout(url, init, callTimeoutMs);
 
       if (res.ok) {
         recordSuccess(api);
@@ -172,16 +178,19 @@ async function sarvamFetch(
       }
 
       if (shouldRetry(res.status) && attempt < maxRetries) {
-        // retryable
-        recordFailure(api); // count toward circuit, but we still retry
+        // Do NOT count 429 (rate limit) toward the circuit breaker — only upstream outages (503).
+        if (res.status !== 429) recordFailure(api);
         const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
         const delay = retryAfter ?? backoffMs(attempt);
+        if (opts.deadlineMs !== undefined && Date.now() + delay + 500 >= opts.deadlineMs) {
+          throw new AppError({ code: "upstream_timeout", status: 504, message: "The voice service took too long. Please try again." });
+        }
         await sleep(delay);
         continue;
       }
 
-      // Non-retryable or retries exhausted
-      recordFailure(api);
+      // Non-retryable or retries exhausted; do NOT count 429 toward circuit breaker.
+      if (res.status !== 429) recordFailure(api);
       const mapped = mapSarvamError(api, res.status, bodyText);
       if (shouldRetry(res.status)) {
         const ra = parseRetryAfter(res.headers.get("retry-after"));
@@ -190,11 +199,14 @@ async function sarvamFetch(
       throw mapped;
     } catch (err) {
       if (err instanceof AppError) {
-        // If it's a timeout / network error, maybe retry
         if ((err.code === "upstream_timeout" || err.code === "upstream_error") && attempt < maxRetries) {
           lastError = err;
           recordFailure(api);
-          await sleep(backoffMs(attempt));
+          const delay = backoffMs(attempt);
+          if (opts.deadlineMs !== undefined && Date.now() + delay + 500 >= opts.deadlineMs) {
+            throw new AppError({ code: "upstream_timeout", status: 504, message: "The voice service took too long. Please try again." });
+          }
+          await sleep(delay);
           continue;
         }
         throw err;
@@ -202,7 +214,11 @@ async function sarvamFetch(
       lastError = err;
       recordFailure(api);
       if (attempt < maxRetries) {
-        await sleep(backoffMs(attempt));
+        const delay = backoffMs(attempt);
+        if (opts.deadlineMs !== undefined && Date.now() + delay + 500 >= opts.deadlineMs) {
+          throw new AppError({ code: "upstream_timeout", status: 504, message: "The voice service took too long. Please try again." });
+        }
+        await sleep(delay);
         continue;
       }
     }
@@ -227,6 +243,7 @@ export async function transcribeAudio(opts: {
   mimeType: string;
   fileName: string;
   languageCode: string;
+  deadlineMs?: number;
 }): Promise<SarvamTranscribeResult> {
   if (isMockMode()) {
     return {
@@ -256,7 +273,7 @@ export async function transcribeAudio(opts: {
       "api-subscription-key": apiKey,
     },
     body: form,
-  }, { timeoutMs: 30_000, maxRetries: 2 });
+  }, { timeoutMs: 25_000, maxRetries: 2, deadlineMs: opts.deadlineMs });
 
   const data: unknown = await res.json();
   const parsed = z.object({
@@ -290,6 +307,7 @@ export async function chatComplete(opts: {
   messages: SarvamChatMessage[];
   maxTokens?: number;
   temperature?: number;
+  deadlineMs?: number;
 }): Promise<SarvamChatResult> {
   if (isMockMode()) {
     return {
@@ -320,7 +338,7 @@ export async function chatComplete(opts: {
       "api-subscription-key": apiKey,
     },
     body: JSON.stringify(body),
-  }, { timeoutMs: 25_000, maxRetries: 2 });
+  }, { timeoutMs: 20_000, maxRetries: 2, deadlineMs: opts.deadlineMs });
 
   const data: unknown = await res.json();
   const parsed = ChatSarvamResponseSchema.safeParse(data);
@@ -345,6 +363,7 @@ const TtsSarvamResponseSchema = z.object({
 export async function synthesizeSpeech(opts: {
   text: string;
   languageCode: string;
+  deadlineMs?: number;
 }): Promise<SarvamTtsResult> {
   if (isMockMode()) {
     return { audioBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=", mime: "audio/mp3", requestId: "mock-tts-1" };
@@ -375,7 +394,7 @@ export async function synthesizeSpeech(opts: {
       "api-subscription-key": apiKey,
     },
     body: JSON.stringify(body),
-  }, { timeoutMs: 25_000, maxRetries: 2 });
+  }, { timeoutMs: 20_000, maxRetries: 2, deadlineMs: opts.deadlineMs });
 
   const data: unknown = await res.json();
   const parsed = TtsSarvamResponseSchema.safeParse(data);

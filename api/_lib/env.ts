@@ -16,7 +16,7 @@ const EnvSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(""),
   RATE_LIMIT_SESSION_MAX: z.coerce.number().int().positive().default(30),
   RATE_LIMIT_SESSION_WINDOW_SEC: z.coerce.number().int().positive().default(3600),
-  RATE_LIMIT_IP_MAX: z.coerce.number().int().positive().default(60),
+  RATE_LIMIT_IP_MAX: z.coerce.number().int().positive().default(600),
   RATE_LIMIT_IP_WINDOW_SEC: z.coerce.number().int().positive().default(3600),
   DAILY_GLOBAL_CAP: z.coerce.number().int().positive().default(500),
   KILL_SWITCH: z.string().default("0"),
@@ -25,7 +25,8 @@ const EnvSchema = z.object({
   SARVAM_BUCKET_CHAT_MAX: z.coerce.number().int().positive().default(20),
   SARVAM_BUCKET_WINDOW_SEC: z.coerce.number().int().positive().default(60),
   MAX_BODY_BYTES: z.coerce.number().int().positive().default(65536),
-  MAX_AUDIO_BYTES: z.coerce.number().int().positive().default(5_242_880),
+  // 3 MiB raw audio -> 4 MiB base64 -> fits safely inside Vercel's 4.5 MB request body limit.
+  MAX_AUDIO_BYTES: z.coerce.number().int().positive().default(3_145_728),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

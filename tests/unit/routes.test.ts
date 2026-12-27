@@ -55,7 +55,13 @@ describe("API routes end-to-end at the handler boundary", () => {
 
   it("rejects bad input, injected history/scores, oversize body, wrong origin, and missing session on /api/turn", async () => {
     const cookie = await newCookie();
-    const headers = { origin: ORIGIN, "content-type": "application/json", cookie, "x-forwarded-for": "10.2.0.1" };
+    const headers = {
+      origin: ORIGIN,
+      "content-type": "application/json",
+      cookie,
+      "x-forwarded-for": "10.2.0.1",
+      "idempotency-key": "routes-test-key-1",
+    };
 
     const badInput = makeResponse();
     await turnHandler(makeRequest({ method: "POST", headers, body: { scenario: "interview", answer: "" } }), badInput.res);
@@ -115,7 +121,13 @@ describe("API routes end-to-end at the handler boundary", () => {
     await turnHandler(
       makeRequest({
         method: "POST",
-        headers: { origin: ORIGIN, "content-type": "application/json", cookie, "x-forwarded-for": "10.2.0.2" },
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/json",
+          cookie,
+          "x-forwarded-for": "10.2.0.2",
+          "idempotency-key": "routes-test-key-2",
+        },
         body: { scenario: "salary", difficulty: "hard", answer: "I want 20% more based on market data." },
       }),
       mock.res,
@@ -154,15 +166,19 @@ describe("API routes end-to-end at the handler boundary", () => {
   it("normalizes browser audio MIME types with codecs on /api/transcribe", async () => {
     const cookie = await newCookie();
     const headers = { origin: ORIGIN, "content-type": "application/json", cookie, "x-forwarded-for": "10.2.0.4" };
-    const payload = "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=";
+    const samples: ReadonlyArray<{ mimeType: string; bytes: Buffer }> = [
+      { mimeType: "audio/webm;codecs=opus", bytes: Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(24)]) },
+      { mimeType: "audio/x-m4a", bytes: Buffer.concat([Buffer.alloc(4), Buffer.from("ftypisom"), Buffer.alloc(20)]) },
+      { mimeType: "audio/mp3", bytes: Buffer.concat([Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00"), Buffer.alloc(20)]) },
+    ];
 
-    for (const mimeType of ["audio/webm;codecs=opus", "audio/x-m4a", "audio/mp3"]) {
+    for (const s of samples) {
       const mock = makeResponse();
       await transcribeHandler(
-        makeRequest({ method: "POST", headers, body: { languageCode: "en-IN", mimeType, audioBase64: payload } }),
+        makeRequest({ method: "POST", headers, body: { languageCode: "en-IN", mimeType: s.mimeType, audioBase64: s.bytes.toString("base64") } }),
         mock.res,
       );
-      expect(mock.statusCode).toBe(200);
+      expect(mock.statusCode, s.mimeType).toBe(200);
     }
   });
 });

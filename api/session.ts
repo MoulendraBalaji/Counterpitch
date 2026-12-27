@@ -9,7 +9,7 @@ export default withJsonHandler(
     requireSession: false,
     createSessionIfMissing: false,
     maxBodyBytes: 2048,
-    rateLimit: { max: 20, windowSec: 60, scope: "ip" },
+    rateLimit: { route: "session", ipMax: 200, windowSec: 60, scope: "ip" },
   },
   async ({ req, res, requestId }) => {
     clearSessionCookie(res, req);

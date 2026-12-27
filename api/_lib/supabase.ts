@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getEnv, isMockMode } from "./env.js";
-import { SessionStateSchema, type SessionState } from "../../src/schemas/api.js";
+import { SessionStateSchema, type Score, type ScenarioKind, type SessionState } from "../../src/schemas/api.js";
 
 const STORE_TIMEOUT_MS = 10_000;
 
@@ -19,11 +19,30 @@ export interface RateLimitRpcResult {
   resetSec: number;
 }
 
+export type BeginTurnResult =
+  | { state: "acquired" }
+  | { state: "in_progress" }
+  | { state: "completed"; response: unknown };
+
+export interface AppendTurnAtomicParams {
+  sessionId: string;
+  idempotencyKey: string;
+  userContent: string;
+  assistantContent: string;
+  score: Score;
+  scenario: ScenarioKind;
+  response: unknown;
+  ttlSec: number;
+}
+
 export interface DataStore {
   getSessionRecord(id: string): Promise<SessionState | null>;
   upsertSessionRecord(record: SessionState, ttlSec: number): Promise<void>;
   deleteSessionRecord(id: string): Promise<void>;
   checkRateLimit(key: string, max: number, windowSec: number): Promise<RateLimitRpcResult>;
+  beginTurn(sessionId: string, idempotencyKey: string, ttlSec: number): Promise<BeginTurnResult>;
+  appendTurnAtomic(params: AppendTurnAtomicParams): Promise<SessionState>;
+  releaseTurn(sessionId: string, idempotencyKey: string): Promise<void>;
   getSessionTtlForTests?(id: string): number;
 }
 
@@ -40,6 +59,11 @@ const RateLimitRowSchema = z.object({
   allowed: z.boolean(),
   remaining: z.number().int().min(0),
   reset_sec: z.number().int().min(0),
+});
+
+const BeginTurnRowSchema = z.object({
+  state: z.enum(["acquired", "in_progress", "completed"]),
+  response: z.unknown().nullable().optional(),
 });
 
 function buildSupabaseHeaders(serviceKey: string, extra?: Record<string, string>): Record<string, string> {
@@ -156,14 +180,97 @@ class SupabaseStore implements DataStore {
       resetSec: first.reset_sec,
     };
   }
+
+  async beginTurn(sessionId: string, idempotencyKey: string, ttlSec: number): Promise<BeginTurnResult> {
+    const res = await supabaseFetch("/rest/v1/rpc/cp_begin_turn", {
+      method: "POST",
+      body: JSON.stringify({
+        p_session_id: sessionId,
+        p_idempotency_key: idempotencyKey,
+        p_ttl_sec: ttlSec,
+      }),
+    });
+    if (!res.ok) {
+      throw new StoreUnavailableError(`Supabase beginTurn RPC failed (${String(res.status)}).`);
+    }
+    const raw: unknown = await res.json();
+    const rows = z.array(BeginTurnRowSchema).safeParse(raw);
+    const first = rows.success ? rows.data[0] : undefined;
+    if (!first) {
+      throw new StoreUnavailableError("Supabase returned invalid beginTurn result.");
+    }
+    if (first.state === "completed") {
+      return { state: "completed", response: first.response };
+    }
+    return { state: first.state };
+  }
+
+  async appendTurnAtomic(params: AppendTurnAtomicParams): Promise<SessionState> {
+    const res = await supabaseFetch("/rest/v1/rpc/cp_append_turn_atomic", {
+      method: "POST",
+      body: JSON.stringify({
+        p_session_id: params.sessionId,
+        p_idempotency_key: params.idempotencyKey,
+        p_user_content: params.userContent.slice(0, 1200),
+        p_assistant_content: params.assistantContent.slice(0, 1200),
+        p_score: params.score,
+        p_scenario: params.scenario,
+        p_response: params.response,
+        p_ttl_sec: params.ttlSec,
+      }),
+    });
+    if (!res.ok) {
+      throw new StoreUnavailableError(`Supabase appendTurnAtomic RPC failed (${String(res.status)}).`);
+    }
+    const raw: unknown = await res.json();
+    const rows = z.array(SessionRowSchema).safeParse(raw);
+    const row = rows.success ? rows.data[0] : undefined;
+    const session = row ? rowToSession(row) : null;
+    if (!session) {
+      throw new StoreUnavailableError("Supabase returned invalid session after atomic append.");
+    }
+    return session;
+  }
+
+  async releaseTurn(sessionId: string, idempotencyKey: string): Promise<void> {
+    const res = await supabaseFetch("/rest/v1/rpc/cp_release_turn", {
+      method: "POST",
+      body: JSON.stringify({
+        p_session_id: sessionId,
+        p_idempotency_key: idempotencyKey,
+      }),
+    });
+    if (!res.ok) {
+      throw new StoreUnavailableError(`Supabase releaseTurn RPC failed (${String(res.status)}).`);
+    }
+  }
 }
 
 /**
  * In-memory store used ONLY when SARVAM_MOCK=1 and no Supabase credentials are set (local/tests).
+ * Implements per-session mutex + idempotency semantics matching Postgres cp_append_turn_atomic.
  */
 class MemoryStore implements DataStore {
   private sessions = new Map<string, { value: SessionState; expiresAt: number }>();
   private limits = new Map<string, { count: number; expiresAt: number }>();
+  private idempotency = new Map<string, { state: "in_progress" | "completed"; response?: unknown; expiresAt: number }>();
+  private locks = new Map<string, Promise<void>>();
+
+  private async withSessionLock<T>(sessionId: string, fn: () => Promise<T> | T): Promise<T> {
+    const prev = this.locks.get(sessionId) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => { release = resolve; });
+    this.locks.set(sessionId, prev.then(() => next));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.locks.get(sessionId) === next) {
+        this.locks.delete(sessionId);
+      }
+    }
+  }
 
   getSessionRecord(id: string): Promise<SessionState | null> {
     const entry = this.sessions.get(id);
@@ -182,20 +289,75 @@ class MemoryStore implements DataStore {
 
   deleteSessionRecord(id: string): Promise<void> {
     this.sessions.delete(id);
+    const prefix = `${id}:`;
+    for (const k of this.idempotency.keys()) {
+      if (k.startsWith(prefix)) this.idempotency.delete(k);
+    }
     return Promise.resolve();
   }
 
   checkRateLimit(key: string, max: number, windowSec: number): Promise<RateLimitRpcResult> {
     const now = Date.now();
     const entry = this.limits.get(key);
-    let count = entry && entry.expiresAt > now ? entry.count : 0;
-    const expiresAt = entry && entry.expiresAt > now ? entry.expiresAt : now + windowSec * 1000;
-    count += 1;
+    const active = entry && entry.expiresAt > now;
+    const count = (active ? entry.count : 0) + 1;
+    const expiresAt = active ? entry.expiresAt : now + windowSec * 1000;
     this.limits.set(key, { count, expiresAt });
     return Promise.resolve({
       allowed: count <= max,
       remaining: Math.max(0, max - count),
       resetSec: Math.max(0, Math.ceil((expiresAt - now) / 1000)),
+    });
+  }
+
+  beginTurn(sessionId: string, idempotencyKey: string, ttlSec: number): Promise<BeginTurnResult> {
+    return this.withSessionLock(sessionId, () => {
+      const k = `${sessionId}:${idempotencyKey}`;
+      const existing = this.idempotency.get(k);
+      if (existing && existing.expiresAt > Date.now()) {
+        if (existing.state === "completed") {
+          return { state: "completed", response: existing.response };
+        }
+        return { state: "in_progress" };
+      }
+      this.idempotency.set(k, { state: "in_progress", expiresAt: Date.now() + ttlSec * 1000 });
+      return { state: "acquired" };
+    });
+  }
+
+  appendTurnAtomic(params: AppendTurnAtomicParams): Promise<SessionState> {
+    return this.withSessionLock(params.sessionId, () => {
+      const entry = this.sessions.get(params.sessionId);
+      if (!entry || entry.expiresAt <= Date.now()) {
+        throw new StoreUnavailableError("Session missing or expired.");
+      }
+      const next: SessionState = {
+        ...entry.value,
+        turns: [
+          ...entry.value.turns,
+          { role: "user" as const, content: params.userContent.slice(0, 1200) },
+          { role: "assistant" as const, content: params.assistantContent.slice(0, 1200) },
+        ].slice(-20),
+        scores: [...entry.value.scores, params.score].slice(-20),
+        scenario: params.scenario,
+      };
+      this.sessions.set(params.sessionId, { value: next, expiresAt: Date.now() + params.ttlSec * 1000 });
+      this.idempotency.set(`${params.sessionId}:${params.idempotencyKey}`, {
+        state: "completed",
+        response: params.response,
+        expiresAt: Date.now() + params.ttlSec * 1000,
+      });
+      return next;
+    });
+  }
+
+  releaseTurn(sessionId: string, idempotencyKey: string): Promise<void> {
+    return this.withSessionLock(sessionId, () => {
+      const k = `${sessionId}:${idempotencyKey}`;
+      const existing = this.idempotency.get(k);
+      if (existing && existing.state === "in_progress") {
+        this.idempotency.delete(k);
+      }
     });
   }
 

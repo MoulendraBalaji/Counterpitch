@@ -51,7 +51,13 @@ describe("/api/turn TTS failure handling", () => {
     await turnHandler(
       makeRequest({
         method: "POST",
-        headers: { origin: ORIGIN, "content-type": "application/json", cookie, "x-forwarded-for": "10.3.0.1" },
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/json",
+          cookie,
+          "x-forwarded-for": "10.3.0.1",
+          "idempotency-key": "tts-fallback-key-1",
+        },
         body: { scenario: "interview", answer: "I owned the migration end to end." },
       }),
       mock.res,

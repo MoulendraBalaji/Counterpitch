@@ -2,13 +2,18 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "./vercel-types.js";
 import { getEnv } from "./env.js";
 import { hmacSha256Hex, timingSafeEqualHex } from "./crypto.js";
-import { getStoreOrMemory, requireStoreForPaidCalls } from "./supabase.js";
+import {
+  getStoreOrMemory,
+  requireStoreForPaidCalls,
+  StoreUnavailableError,
+  type BeginTurnResult,
+} from "./supabase.js";
 import { AppError } from "./errors.js";
 import { readHeader } from "./request.js";
 import { SessionStateSchema, type SessionState, type Score, type ScenarioKind } from "../../src/schemas/api.js";
 
 const COOKIE_NAME = "cp_session";
-const SESSION_TTL_SEC = 60 * 60; // 1 hour
+export const SESSION_TTL_SEC = 60 * 60; // 1 hour
 
 export type SessionRecord = SessionState;
 
@@ -108,17 +113,24 @@ export async function getSession(req: VercelRequest): Promise<SessionRecord | nu
   if (!id) return null;
 
   const store = getStoreOrMemory();
-  if (!store) return null;
-  try {
-    const data = await store.getSessionRecord(id);
-    if (!data) return null;
-    const parsed = SessionStateSchema.safeParse(data);
-    if (!parsed.success) return null;
-    if (parsed.data.id !== id) return null;
-    return parsed.data;
-  } catch {
-    return null;
+  if (!store) {
+    // Store unconfigured/unavailable for a validly signed cookie -> 503, never 401.
+    throw new StoreUnavailableError("Session store is unavailable.");
   }
+
+  let data: SessionState | null;
+  try {
+    data = await store.getSessionRecord(id);
+  } catch (cause) {
+    if (cause instanceof StoreUnavailableError) throw cause;
+    throw new StoreUnavailableError("Session store failed.", cause);
+  }
+
+  if (!data) return null;
+  const parsed = SessionStateSchema.safeParse(data);
+  if (!parsed.success) return null;
+  if (parsed.data.id !== id) return null;
+  return parsed.data;
 }
 
 export async function createSession(res: VercelResponse, req?: VercelRequest): Promise<SessionRecord> {
@@ -172,6 +184,30 @@ export async function appendTurn(
   scenario?: ScenarioKind,
 ): Promise<SessionRecord> {
   return appendTurns(sessionId, [turn], score, scenario);
+}
+
+export async function beginTurn(sessionId: string, idempotencyKey: string): Promise<BeginTurnResult> {
+  const store = await requireStoreForPaidCalls();
+  return store.beginTurn(sessionId, idempotencyKey, SESSION_TTL_SEC);
+}
+
+export async function appendTurnAtomic(params: {
+  sessionId: string;
+  idempotencyKey: string;
+  userContent: string;
+  assistantContent: string;
+  score: Score;
+  scenario: ScenarioKind;
+  response: unknown;
+}): Promise<SessionRecord> {
+  const store = await requireStoreForPaidCalls();
+  return store.appendTurnAtomic({ ...params, ttlSec: SESSION_TTL_SEC });
+}
+
+export async function releaseTurn(sessionId: string, idempotencyKey: string): Promise<void> {
+  const store = getStoreOrMemory();
+  if (!store) return;
+  await store.releaseTurn(sessionId, idempotencyKey).catch(() => {});
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {
