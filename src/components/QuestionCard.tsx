@@ -1,5 +1,5 @@
-import type { ReactElement } from "react";
-import { OrbCanvas } from "./OrbCanvas";
+import type { ReactElement, RefObject } from "react";
+import { OrbCanvas, type OrbState } from "./OrbCanvas";
 import { RebuttalAudioPlayer } from "./RebuttalAudioPlayer";
 import { Button, Eyebrow, Skeleton } from "./ui";
 
@@ -8,18 +8,24 @@ export interface QuestionCardProps {
   source: "opening" | "follow-up";
   startingRound: boolean;
   orbActive: boolean;
+  orbState?: OrbState;
+  speakingLevelRef?: RefObject<number>;
+  onSpeakingChange?: (speaking: boolean, level: number) => void;
   audio: { base64: string; mime: string; key: number } | null;
   audioWarning: string | null;
   disabled?: boolean;
   onNewQuestion: () => void;
 }
 
-/** Compact active-question card pairing a small animated orb, current prompt, and audio playback. */
+/** Compact active-question stage card pairing a small animated orb, current prompt, and audio playback. */
 export function QuestionCard({
   question,
   source,
   startingRound,
   orbActive,
+  orbState,
+  speakingLevelRef,
+  onSpeakingChange,
   audio,
   audioWarning,
   disabled = false,
@@ -34,7 +40,7 @@ export function QuestionCard({
     >
       <div className="question-card-top">
         <div className="question-orb">
-          <OrbCanvas active={orbActive} />
+          <OrbCanvas active={orbActive} state={orbState} speakingLevelRef={speakingLevelRef} />
         </div>
         <div className="question-card-body">
           <div className="question-card-head">
@@ -68,6 +74,7 @@ export function QuestionCard({
           mime={audio.mime}
           label="Hear the question"
           autoPlay
+          onSpeakingChange={onSpeakingChange}
         />
       ) : audioWarning ? (
         <p className="status question-card-warn" role="status">

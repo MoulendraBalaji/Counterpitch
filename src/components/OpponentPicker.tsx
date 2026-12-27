@@ -22,6 +22,7 @@ export interface OpponentPickerProps {
   onLanguage: (value: LanguageCode) => void;
   onContinue?: () => void;
   continueLabel?: string;
+  hideHeader?: boolean;
 }
 
 export function OpponentPicker({
@@ -31,16 +32,28 @@ export function OpponentPicker({
   onLanguage,
   onContinue,
   continueLabel = "Start sparring",
+  hideHeader = false,
 }: OpponentPickerProps): ReactElement {
   return (
-    <section className="entry" aria-labelledby="opponent-heading">
-      <Eyebrow label="Pick your opponent" />
-      <h1 id="opponent-heading" className="entry-title">
-        <StackedLines lines={["Who will push back?"]} />
-      </h1>
-      <p className="entry-sub">
-        Choose the voice across the table and the language you want to speak in.
-      </p>
+    <section className={hideHeader ? "entry entry--embedded" : "entry"} aria-labelledby={hideHeader ? undefined : "opponent-heading"} aria-label={hideHeader ? "Pick your opponent and language" : undefined}>
+      {!hideHeader ? (
+        <>
+          <Eyebrow label="Pick your opponent" />
+          <h1 id="opponent-heading" className="entry-title">
+            <StackedLines lines={["Who will push back?"]} />
+          </h1>
+          <p className="entry-sub">
+            Choose the voice across the table and the language you want to speak in.
+          </p>
+        </>
+      ) : (
+        <div className="entry-embedded-head">
+          <Eyebrow label="Choose your counterpart" />
+          <p className="entry-sub" style={{ margin: "6px 0 14px" }}>
+            Pick the voice across the table and the language you want to speak in.
+          </p>
+        </div>
+      )}
 
       <div className="opponent-grid" role="group" aria-label="Opponents">
         {OPPONENTS.map((opp) => {

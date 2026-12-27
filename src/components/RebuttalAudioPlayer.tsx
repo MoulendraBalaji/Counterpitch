@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import { decodeAudioEnvelope, sampleEnvelopeAtTime, type AudioEnvelope } from "../utils/audioEnvelope";
 
 export interface RebuttalAudioPlayerProps {
   audioBase64: string;
   mime: string;
   label?: string;
   autoPlay?: boolean;
+  /** Emits whether audio is actively playing and the decoded volume envelope level (0..1). */
+  onSpeakingChange?: (speaking: boolean, level: number) => void;
 }
 
 function formatTime(sec: number): string {
@@ -13,14 +16,20 @@ function formatTime(sec: number): string {
   return `${String(Math.floor(s / 60))}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Voice audio player with safe base64 decoding, optional autoplay, scrub bar, replay, and speed toggle. */
+/** Voice audio player with safe base64 decoding, envelope extraction (copy only), scrub bar, replay, and speed toggle. */
 export function RebuttalAudioPlayer({
   audioBase64,
   mime,
   label = "Hear the rebuttal",
   autoPlay = false,
+  onSpeakingChange,
 }: RebuttalAudioPlayerProps): ReactElement {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const envelopeRef = useRef<AudioEnvelope | null>(null);
+  const rafRef = useRef(0);
+  const onSpeakingRef = useRef(onSpeakingChange);
+  onSpeakingRef.current = onSpeakingChange;
+
   const [url, setUrl] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
@@ -30,6 +39,7 @@ export function RebuttalAudioPlayer({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     try {
       const bytes = Uint8Array.from(atob(audioBase64), (c) => c.charCodeAt(0));
       const blob = new Blob([bytes], { type: mime });
@@ -39,12 +49,41 @@ export function RebuttalAudioPlayer({
       setAutoplayBlocked(false);
       setCurrent(0);
       setPlaying(false);
-      return () => { URL.revokeObjectURL(objectUrl); };
+      envelopeRef.current = null;
+
+      void decodeAudioEnvelope(audioBase64).then((env) => {
+        if (!cancelled) envelopeRef.current = env;
+      });
+
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(rafRef.current);
+        onSpeakingRef.current?.(false, 0);
+        URL.revokeObjectURL(objectUrl);
+      };
     } catch {
       setError("Could not decode audio reply.");
       return undefined;
     }
   }, [audioBase64, mime]);
+
+  useEffect(() => {
+    if (!playing) {
+      cancelAnimationFrame(rafRef.current);
+      onSpeakingRef.current?.(false, 0);
+      return;
+    }
+    const tick = (): void => {
+      const el = audioRef.current;
+      const lvl = el ? sampleEnvelopeAtTime(envelopeRef.current, el.currentTime) : 0;
+      onSpeakingRef.current?.(true, lvl);
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafRef.current);
+    };
+  }, [playing]);
 
   useEffect(() => {
     if (!autoPlay || !url) return;

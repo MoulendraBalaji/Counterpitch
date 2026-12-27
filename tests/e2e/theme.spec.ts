@@ -102,3 +102,41 @@ test("renders all 11 languages without clipped glyphs at 360px and 1280px", asyn
     }
   }
 });
+
+test("landing page has single Start sparring button, focus-trapped menu overlay, true stats, and footer", async ({ page }) => {
+  await page.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
+  await page.goto("/");
+
+  // Exactly one Start sparring button (no duplicates).
+  expect(await page.getByRole("button", { name: /Start sparring/i }).count()).toBe(1);
+  await expect(page.getByRole("link", { name: "How it works" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Who will push back?" })).toBeVisible();
+
+  // Numbered How a round works rows + true facts stat band + footer.
+  const how = page.locator("#how-it-works");
+  for (const label of ["Answer", "Judged", "Push-back", "Retry"]) {
+    await expect(how.getByRole("heading", { name: label })).toBeVisible();
+  }
+  const stats = page.getByLabel("CounterPitch facts");
+  await expect(stats).toContainText("3");
+  await expect(stats).toContainText("11");
+  await expect(stats).toContainText("28 s");
+  await expect(page.locator(".landing-footer")).toContainText(/1 hour/i);
+  await expect(page.locator(".landing-footer a")).toHaveAttribute("href", /github\.com\/MoulendraBalaji\/Counterpitch/);
+  await expect(page.locator(".landing-footer")).toContainText(/Practice only/i);
+
+  // Menu overlay opens, traps focus, and closes on Escape restoring trigger focus.
+  const trigger = page.getByRole("button", { name: "Open menu" });
+  await trigger.click();
+  const overlay = page.getByRole("dialog", { name: "Site navigation" });
+  await expect(overlay).toBeVisible();
+  await expect(overlay.getByRole("button", { name: "Close menu" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  expect(await overlay.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  // OrbCanvas exposes data-animating and data-orb-state.
+  await expect(page.locator(".orb-canvas-wrap").first()).toHaveAttribute("data-orb-state", "idle");
+});

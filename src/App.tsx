@@ -6,9 +6,10 @@ import { useTheme } from "./hooks/useTheme";
 import { useRecorder } from "./hooks/useRecorder";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { TopBar } from "./components/TopBar";
-import { OpponentPicker } from "./components/OpponentPicker";
+import { LandingPage } from "./components/LandingPage";
 import { GuidedRun } from "./components/GuidedRun";
 import { QuestionCard } from "./components/QuestionCard";
+import type { OrbState } from "./components/OrbCanvas";
 import { CountdownRing } from "./components/CountdownRing";
 import { TurnTracker } from "./components/TurnTracker";
 import { WaveformVisualizer } from "./components/WaveformVisualizer";
@@ -93,8 +94,10 @@ export function App(): ReactElement {
   const startSeqRef = useRef(0);
   const questionAudioKeyRef = useRef(1);
   const roundKeyRef = useRef<string | null>(null);
+  const speakingLevelRef = useRef(0);
 
   const [phase, setPhase] = useState<Phase>(() => (readGuidedDone() ? "entry" : "guided"));
+  const [speaking, setSpeaking] = useState(false);
   const [scenario, setScenario] = useState<ScenarioKind>("interview");
   const [pressure, setPressure] = useState(1);
   const [languageCode, setLanguageCode] = useState<LanguageCode>("en-IN");
@@ -124,6 +127,18 @@ export function App(): ReactElement {
   const currentDifficulty = DIFFICULTIES[pressure] ?? "standard";
   const scenarioLabel = SCENARIOS.find((s) => s.value === scenario)?.label ?? scenario;
   const languageLabel = LANGUAGES.find((l) => l.value === languageCode)?.label ?? languageCode;
+  const orbState: OrbState = recorder.recording
+    ? "listening"
+    : busy || startingRound
+      ? "thinking"
+      : speaking
+        ? "speaking"
+        : "idle";
+
+  const handleSpeakingChange = useCallback((isSpeaking: boolean, level: number): void => {
+    speakingLevelRef.current = isSpeaking ? level : 0;
+    setSpeaking((prev) => (prev === isSpeaking ? prev : isSpeaking));
+  }, []);
 
   useEffect(() => {
     void bootstrapSession().then((res) => {
@@ -345,24 +360,26 @@ export function App(): ReactElement {
     <>
       <a className="skip-link" href="#main">Skip to main content</a>
       <div className={phase === "practice" ? "shell shell--workspace" : "shell"}>
-        <TopBar
-          compact={phase === "practice"}
-          theme={theme}
-          toggleTheme={toggleTheme}
-          lead={phase === "practice" ? (
-            <OpponentPersonaBadge
-              scenario={scenario}
-              difficulty={currentDifficulty}
-              languageCode={languageCode}
-              onSwitch={() => { setPhase("entry"); }}
-            />
-          ) : null}
-          extra={<SessionExpiryPill createdAt={sessionCreatedAt} />}
-          onSummary={phase === "practice" ? () => { setSummaryOpen(true); } : undefined}
-          onPickOpponent={phase === "practice" ? () => { setPhase("entry"); } : undefined}
-          onClearSession={() => { setConfirmOpen(true); }}
-          clearDisabled={busy || !online}
-        />
+        {phase !== "entry" ? (
+          <TopBar
+            compact={phase === "practice"}
+            theme={theme}
+            toggleTheme={toggleTheme}
+            lead={phase === "practice" ? (
+              <OpponentPersonaBadge
+                scenario={scenario}
+                difficulty={currentDifficulty}
+                languageCode={languageCode}
+                onSwitch={() => { setPhase("entry"); }}
+              />
+            ) : null}
+            extra={<SessionExpiryPill createdAt={sessionCreatedAt} />}
+            onSummary={phase === "practice" ? () => { setSummaryOpen(true); } : undefined}
+            onPickOpponent={phase === "practice" ? () => { setPhase("entry"); } : undefined}
+            onClearSession={() => { setConfirmOpen(true); }}
+            clearDisabled={busy || !online}
+          />
+        ) : null}
 
         {!online ? (
           <div className="banner-slot">
@@ -388,27 +405,26 @@ export function App(): ReactElement {
           ) : null}
 
           {phase === "entry" ? (
-            <>
-              <OpponentPicker
-                scenario={scenario}
-                onScenario={(next) => {
-                  setScenario(next);
-                  setCurrentQuestion(null);
-                  setQuestionAudio(null);
-                  roundKeyRef.current = null;
-                }}
-                languageCode={languageCode}
-                onLanguage={(next) => {
-                  setLanguageCode(next);
-                  setQuestionAudio(null);
-                  roundKeyRef.current = null;
-                }}
-                onContinue={() => { setPhase("practice"); }}
-              />
-              <p className="replay-guide">
-                <Button label="Replay 3-step guide" variant="ghost" onClick={() => { setPhase("guided"); }} />
-              </p>
-            </>
+            <LandingPage
+              scenario={scenario}
+              onScenario={(next) => {
+                setScenario(next);
+                setCurrentQuestion(null);
+                setQuestionAudio(null);
+                roundKeyRef.current = null;
+              }}
+              languageCode={languageCode}
+              onLanguage={(next) => {
+                setLanguageCode(next);
+                setQuestionAudio(null);
+                roundKeyRef.current = null;
+              }}
+              theme={theme}
+              toggleTheme={toggleTheme}
+              onStart={() => { setPhase("practice"); }}
+              onReplayGuide={() => { setPhase("guided"); }}
+              onClearSession={() => { setConfirmOpen(true); }}
+            />
           ) : null}
 
           {phase === "practice" ? (
@@ -478,6 +494,9 @@ export function App(): ReactElement {
                     source={questionSource}
                     startingRound={startingRound}
                     orbActive={recorder.recording || busy}
+                    orbState={orbState}
+                    speakingLevelRef={speakingLevelRef}
+                    onSpeakingChange={handleSpeakingChange}
                     audio={questionAudio}
                     audioWarning={questionAudioWarning}
                     disabled={busy || !online || recorder.recording}
@@ -636,7 +655,11 @@ export function App(): ReactElement {
                           </div>
                           {activeRound.response.coaching ? <p className="coaching">{activeRound.response.coaching}</p> : null}
                           {activeRound.response.audioBase64 && activeRound.response.audioMime ? (
-                            <RebuttalAudioPlayer audioBase64={activeRound.response.audioBase64} mime={activeRound.response.audioMime} />
+                            <RebuttalAudioPlayer
+                              audioBase64={activeRound.response.audioBase64}
+                              mime={activeRound.response.audioMime}
+                              onSpeakingChange={handleSpeakingChange}
+                            />
                           ) : (
                             <p className="status" role="status">
                               {activeRound.response.audioWarning ?? "Audio narration is unavailable for this turn."}
