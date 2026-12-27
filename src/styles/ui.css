@@ -29,6 +29,66 @@
   to { stroke-dashoffset: 0; }
 }
 
+/* --- Eyebrow (dot + small-caps label) --- */
+.ui-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: clamp(0.75rem, 0.72rem + 0.15vw, 0.8125rem);
+  font-weight: 500;
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  color: var(--ink-soft);
+}
+
+.ui-eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand);
+  flex: none;
+}
+
+.ui-eyebrow--stage {
+  color: var(--stage-muted);
+}
+
+.ui-eyebrow--stage .ui-eyebrow-dot {
+  background: var(--navy-light);
+}
+
+.ui-eyebrow--brand {
+  color: var(--brand);
+}
+
+/* --- StackedLines clip-mask reveal (900ms ease-out-expo) --- */
+.stacked-lines {
+  display: block;
+}
+
+.stacked-line-mask {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.08em;
+}
+
+.stacked-line-inner {
+  display: block;
+  animation: stacked-line-reveal 900ms var(--ease-out-expo) var(--line-delay, 0ms) both;
+}
+
+@keyframes stacked-line-reveal {
+  from {
+    transform: translateY(108%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
 /* --- Button & MicButton --- */
 .ui-btn {
   position: relative;
@@ -42,8 +102,8 @@
   border-radius: 999px;
   border: 1px solid transparent;
   font-family: var(--font-body);
-  font-size: 0.95rem;
-  font-weight: 700;
+  font-size: clamp(0.875rem, 0.84rem + 0.15vw, 0.95rem);
+  font-weight: 500;
   line-height: 1.2;
   cursor: pointer;
   text-decoration: none;
@@ -64,18 +124,42 @@
 .ui-btn--secondary {
   background: var(--surface-2);
   color: var(--ink);
-  border-color: var(--line);
+  border-color: var(--ghost);
 }
 
 .ui-btn--ghost {
   background: transparent;
   color: var(--ink);
-  border-color: var(--line);
+  border-color: var(--ghost);
 }
 
 .ui-btn--danger {
   background: var(--coral);
   color: #fff;
+}
+
+.ui-btn-arrow {
+  flex: none;
+  transition: transform var(--motion) var(--ease-out-expo);
+}
+
+.ui-btn--arrow:hover:not(:disabled) .ui-btn-arrow,
+.ui-btn--arrow[data-state="hover"] .ui-btn-arrow {
+  transform: translateX(4px);
+}
+
+.ui-btn--arrow:active:not(:disabled) .ui-btn-arrow,
+.ui-btn--arrow[data-state="pressed"] .ui-btn-arrow {
+  transform: translateX(2px) scale(0.95);
+}
+
+.ui-btn--arrow:focus-visible .ui-btn-arrow,
+.ui-btn--arrow[data-state="focus"] .ui-btn-arrow {
+  transform: translateX(3px);
+}
+
+.ui-btn[data-state="loading"] .ui-btn-arrow {
+  visibility: hidden;
 }
 
 .ui-btn:hover:not(:disabled),
@@ -425,8 +509,8 @@
 
 .meter-value {
   font-family: var(--font-head);
-  font-size: 1.5rem;
-  font-weight: 700;
+  font-size: clamp(1.25rem, 1.15rem + 0.5vw, 1.5rem);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
@@ -737,10 +821,10 @@
 
 .scorecard-total {
   font-family: var(--font-head);
-  font-size: 1.75rem;
-  font-weight: 700;
+  font-size: clamp(1.5rem, 1.35rem + 0.6vw, 1.75rem);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--orb);
+  color: var(--brand);
 }
 
 .scorecard-grid {

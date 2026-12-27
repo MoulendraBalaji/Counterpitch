@@ -542,6 +542,7 @@ export function App(): ReactElement {
                       type="submit"
                       variant="primary"
                       label="Spar with me"
+                      arrow
                       loading={busy && !recorder.recording}
                       success={rounds.length > 0 && !busy}
                       disabled={busy || !answer.trim() || !online}

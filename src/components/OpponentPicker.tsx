@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import type { LanguageCode, ScenarioKind } from "../schemas/api";
 import { LANGUAGES } from "../schemas/languages";
-import { Button } from "./ui";
+import { Button, Eyebrow, StackedLines } from "./ui";
 
 const OPPONENTS: ReadonlyArray<{
   value: ScenarioKind;
@@ -34,8 +34,10 @@ export function OpponentPicker({
 }: OpponentPickerProps): ReactElement {
   return (
     <section className="entry" aria-labelledby="opponent-heading">
-      <p className="ui-label">Pick your opponent</p>
-      <h1 id="opponent-heading" className="entry-title">Who will push back?</h1>
+      <Eyebrow label="Pick your opponent" />
+      <h1 id="opponent-heading" className="entry-title">
+        <StackedLines lines={["Who will push back?"]} />
+      </h1>
       <p className="entry-sub">
         Choose the voice across the table and the language you want to speak in.
       </p>
@@ -89,7 +91,7 @@ export function OpponentPicker({
 
       {onContinue ? (
         <div className="entry-actions">
-          <Button label={continueLabel} onClick={onContinue} />
+          <Button label={continueLabel} arrow onClick={onContinue} />
         </div>
       ) : null}
     </section>

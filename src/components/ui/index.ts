@@ -11,4 +11,6 @@ export { Toast, type ToastProps } from "./Toast";
 export { Skeleton, type SkeletonProps } from "./Skeleton";
 export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog";
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
+export { Eyebrow, type EyebrowProps } from "./Eyebrow";
+export { StackedLines, type StackedLinesProps } from "./StackedLines";
 export type { ComponentState } from "./types";

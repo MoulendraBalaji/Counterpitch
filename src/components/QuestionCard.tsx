@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { OrbCanvas } from "./OrbCanvas";
 import { RebuttalAudioPlayer } from "./RebuttalAudioPlayer";
-import { Button, Skeleton } from "./ui";
+import { Button, Eyebrow, Skeleton } from "./ui";
 
 export interface QuestionCardProps {
   question: string | null;
@@ -38,9 +38,10 @@ export function QuestionCard({
         </div>
         <div className="question-card-body">
           <div className="question-card-head">
-            <span className="ui-label" style={{ margin: 0 }}>
-              {source === "follow-up" ? "Current question · Follow-up" : "Your opening question"}
-            </span>
+            <Eyebrow
+              tone="stage"
+              label={source === "follow-up" ? "Current question · Follow-up" : "Your opening question"}
+            />
             <Button
               label="New question"
               variant="ghost"

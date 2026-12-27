@@ -17,7 +17,8 @@ body {
 
 h1, h2, h3 {
   font-family: var(--font-head);
-  letter-spacing: -0.02em;
+  font-weight: 500;
+  letter-spacing: -0.025em;
   margin: 0;
 }
 
@@ -71,7 +72,7 @@ button, input, select, textarea {
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
-  padding: 20px 16px 48px;
+  padding: var(--page-inset) var(--page-inset) 48px;
 }
 
 .shell--wide {
@@ -80,7 +81,7 @@ button, input, select, textarea {
 
 .shell--workspace {
   max-width: 1360px;
-  padding: 10px 16px 12px;
+  padding: var(--page-inset);
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
@@ -281,7 +282,7 @@ button, input, select, textarea {
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   padding: 18px;
   box-shadow: var(--shadow);
 }
