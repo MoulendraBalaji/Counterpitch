@@ -22,6 +22,35 @@ export const LanguageCodeSchema = z.enum([
 export type LanguageCode = z.infer<typeof LanguageCodeSchema>;
 
 /** What the browser is allowed to send. No history, no scores. */
+export const PersonaSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^[a-zA-Z0-9 .,'-]+$/, "Persona contains unsupported characters.");
+
+export const StartRoundRequestSchema = z.object({
+  scenario: ScenarioKindSchema,
+  difficulty: DifficultySchema.default("standard"),
+  languageCode: LanguageCodeSchema.default("en-IN"),
+  mode: z.enum(["pick", "generate"]).optional(),
+  persona: PersonaSchema.optional(),
+});
+export type StartRoundRequest = z.infer<typeof StartRoundRequestSchema>;
+
+export const StartRoundResponseSchema = z.object({
+  requestId: z.string(),
+  scenario: ScenarioKindSchema,
+  difficulty: DifficultySchema,
+  languageCode: LanguageCodeSchema,
+  question: z.string().min(1).max(500),
+  source: z.enum(["picked", "generated"]),
+  audioBase64: z.string().max(8_000_000).nullable(),
+  audioMime: z.string().max(40).nullable(),
+  audioWarning: z.string().max(200).nullable(),
+});
+export type StartRoundResponse = z.infer<typeof StartRoundResponseSchema>;
+
 export const TurnRequestSchema = z.object({
   scenario: ScenarioKindSchema,
   difficulty: DifficultySchema.default("standard"),
@@ -33,13 +62,7 @@ export const TurnRequestSchema = z.object({
     .min(1, "Say something first.")
     .max(1200, "Keep your answer under 1200 characters."),
   /** Optional: which persona/role to spar with. */
-  persona: z
-    .string()
-    .trim()
-    .min(1)
-    .max(60)
-    .regex(/^[a-zA-Z0-9 .,'-]+$/, "Persona contains unsupported characters.")
-    .optional(),
+  persona: PersonaSchema.optional(),
 });
 export type TurnRequest = z.infer<typeof TurnRequestSchema>;
 
@@ -58,6 +81,8 @@ export type TurnStage = z.infer<typeof TurnStageSchema>;
 
 export const TurnResponseSchema = z.object({
   requestId: z.string(),
+  question: z.string().max(500).optional(),
+  nextQuestion: z.string().max(500).optional(),
   transcript: z.string().max(1200),
   rebuttal: z.string().max(900),
   coaching: z.string().max(500),
@@ -100,6 +125,7 @@ export const SessionStateSchema = z.object({
   ).max(20),
   scores: z.array(ScoreSchema).max(20),
   scenario: ScenarioKindSchema.optional(),
+  currentQuestion: z.string().max(500).nullable().optional(),
 });
 export type SessionState = z.infer<typeof SessionStateSchema>;
 

@@ -2,7 +2,16 @@ import { withJsonHandler, sendJson } from "./_lib/http.js";
 import { TurnRequestSchema, type TurnResponse, TurnResponseSchema } from "../src/schemas/api.js";
 import { chatComplete, synthesizeSpeech } from "./_lib/sarvam.js";
 import { appendTurnAtomic, beginTurn, releaseTurn } from "./_lib/session.js";
-import { buildSystemPrompt, buildUserPrompt, extractJsonObject, ModelTurnOutputSchema, clampScore } from "./_lib/prompt.js";
+import {
+  buildSystemPrompt,
+  buildUserPrompt,
+  clampScore,
+  extractJsonObject,
+  ModelTurnOutputSchema,
+  normalizeRebuttalAndNextQuestion,
+  type ModelTurnOutput,
+} from "./_lib/prompt.js";
+import { pickAlternateQuestion, pickOpeningQuestion } from "./_lib/questions.js";
 import { AppError } from "./_lib/errors.js";
 import { spendGateOrThrow } from "./_lib/limits.js";
 import { readHeader } from "./_lib/request.js";
@@ -10,6 +19,17 @@ import { readHeader } from "./_lib/request.js";
 const IDEMPOTENCY_KEY_RE = /^[a-zA-Z0-9._:-]{8,128}$/;
 // Stay comfortably inside vercel.json maxDuration (30s) so we return clean JSON.
 const TURN_DEADLINE_MS = 26_000;
+const TURN_MAX_TOKENS = 700;
+
+function parseModelTurn(raw: string): ModelTurnOutput | null {
+  try {
+    const parsed = extractJsonObject(raw);
+    const validated = ModelTurnOutputSchema.safeParse(parsed);
+    return validated.success ? validated.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export default withJsonHandler(
   {
@@ -50,45 +70,57 @@ export default withJsonHandler(
 
     let persisted = false;
     try {
-      // Build messages from server-side history only. Never trust client history.
+      // Every turn tells the model the exact question being answered.
+      const questionBeingAnswered =
+        session.currentQuestion?.trim() || pickOpeningQuestion(body.scenario, body.difficulty);
+
+      // Build messages from server-side history only. Keep history inside the user prompt
+      // as plain reference lines so prior assistant text never pulls the model away from JSON.
       const system = buildSystemPrompt({
         scenario: body.scenario,
         difficulty: body.difficulty,
+        languageCode: body.languageCode,
         persona: body.persona,
       });
-
-      // Keep last 6 turns (3 exchanges) for context.
-      const history = session.turns.slice(-6).map((t) => ({
-        role: t.role,
-        content: t.content,
-      }));
+      const userPrompt = buildUserPrompt(
+        body.answer,
+        questionBeingAnswered,
+        session.turns.slice(-6),
+      );
 
       const messages = [
         { role: "system" as const, content: system },
-        ...history,
-        { role: "user" as const, content: buildUserPrompt(body.answer) },
+        { role: "user" as const, content: userPrompt },
       ];
 
-      const chat = await chatComplete({
+      const firstChat = await chatComplete({
         messages,
-        maxTokens: 350,
+        maxTokens: TURN_MAX_TOKENS,
         temperature: 0.4,
         deadlineMs,
       });
 
-      // Parse model output strictly. No invented score - if invalid, fail.
-      let parsedModel: unknown;
-      try {
-        parsedModel = extractJsonObject(chat.content);
-      } catch {
-        throw new AppError({
-          code: "upstream_error",
-          status: 502,
-          message: "The coach returned an unreadable response. Please try again.",
+      // Strictly parse JSON; on invalid JSON retry ONCE before failing with 502.
+      let modelOut = parseModelTurn(firstChat.content);
+      if (!modelOut && deadlineMs - Date.now() > 1500) {
+        console.warn(`[turn] ${requestId} invalid_json_retrying_once`);
+        const retryChat = await chatComplete({
+          messages: [
+            ...messages,
+            {
+              role: "user" as const,
+              content:
+                "Your previous response was not valid JSON matching the required schema. Reply ONLY with a single valid JSON object with keys rebuttal, nextQuestion, coaching, and score (clarity, evidence, empathy, brevity integers 0-5, total equal to their sum, note string). No markdown or extra text.",
+            },
+          ],
+          maxTokens: TURN_MAX_TOKENS,
+          temperature: 0.1,
+          deadlineMs,
         });
+        modelOut = parseModelTurn(retryChat.content);
       }
-      const validated = ModelTurnOutputSchema.safeParse(parsedModel);
-      if (!validated.success) {
+
+      if (!modelOut) {
         throw new AppError({
           code: "upstream_error",
           status: 502,
@@ -96,7 +128,8 @@ export default withJsonHandler(
         });
       }
 
-      const modelOut = validated.data;
+      const fallbackFollowUp = pickAlternateQuestion(body.scenario, body.difficulty, questionBeingAnswered);
+      const { rebuttal, nextQuestion } = normalizeRebuttalAndNextQuestion(modelOut, fallbackFollowUp);
       const score = clampScore(modelOut.score);
 
       // TTS: attempt within remaining overall turn deadline.
@@ -106,7 +139,7 @@ export default withJsonHandler(
       try {
         await spendGateOrThrow("tts", requestId);
         const tts = await synthesizeSpeech({
-          text: modelOut.rebuttal,
+          text: rebuttal,
           languageCode: body.languageCode,
           deadlineMs,
         });
@@ -119,8 +152,10 @@ export default withJsonHandler(
 
       const payload: TurnResponse = {
         requestId,
+        question: questionBeingAnswered,
+        nextQuestion,
         transcript: body.answer,
-        rebuttal: modelOut.rebuttal,
+        rebuttal,
         coaching: modelOut.coaching,
         score,
         audioBase64,
@@ -133,14 +168,15 @@ export default withJsonHandler(
         throw new AppError({ code: "internal_error", status: 500, message: "Failed to build response.", expose: false });
       }
 
-      // Append both turns + score + completed idempotency record atomically under per-session lock.
+      // Append both turns + score + new currentQuestion + completed idempotency record atomically.
       await appendTurnAtomic({
         sessionId: session.id,
         idempotencyKey: rawKey,
         userContent: body.answer,
-        assistantContent: modelOut.rebuttal,
+        assistantContent: rebuttal,
         score,
         scenario: body.scenario,
+        currentQuestion: nextQuestion,
         response: out.data,
       });
       persisted = true;

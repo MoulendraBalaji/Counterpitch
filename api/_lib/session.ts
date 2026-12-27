@@ -198,6 +198,7 @@ export async function appendTurnAtomic(params: {
   assistantContent: string;
   score: Score;
   scenario: ScenarioKind;
+  currentQuestion?: string | null;
   response: unknown;
 }): Promise<SessionRecord> {
   const store = await requireStoreForPaidCalls();

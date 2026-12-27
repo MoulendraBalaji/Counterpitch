@@ -1,10 +1,13 @@
 import {
   ErrorResponseSchema,
   ResetResponseSchema,
+  StartRoundResponseSchema,
   TurnResponseSchema,
   TurnStageSchema,
   TranscribeResponseSchema,
   type ErrorResponse,
+  type StartRoundRequest,
+  type StartRoundResponse,
   type TurnRequest,
   type TurnResponse,
   type TurnStage,
@@ -238,6 +241,10 @@ export async function sendTurn(input: TurnRequest, hooks?: TurnStreamHooks): Pro
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function startRound(input: StartRoundRequest): Promise<StartRoundResponse> {
+  return postJson<StartRoundResponse>("/api/start", input, StartRoundResponseSchema);
 }
 
 export async function sendAudio(input: {

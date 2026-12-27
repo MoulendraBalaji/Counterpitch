@@ -14,6 +14,7 @@ export default withJsonHandler(
       turns: session.turns.length,
       scores: session.scores,
       scenario: session.scenario ?? null,
+      currentQuestion: session.currentQuestion ?? null,
       createdAt: session.createdAt,
     }, requestId);
   },

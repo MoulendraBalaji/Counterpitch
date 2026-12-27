@@ -312,7 +312,8 @@ export async function chatComplete(opts: {
   if (isMockMode()) {
     return {
       content: JSON.stringify({
-        rebuttal: "Good start, but make the impact measurable. Lead with the outcome, then the action you took.",
+        rebuttal: "Good start, but make the impact measurable. Lead with the outcome, then the action you took. What exact metric proved your change worked?",
+        nextQuestion: "What exact metric proved your change worked?",
         coaching: "Try: situation, action, number. Keep it under 45 seconds.",
         score: { clarity: 3, evidence: 3, empathy: 3, brevity: 4, total: 13, note: "Clear intent; add one concrete metric." },
       }),
@@ -355,6 +356,35 @@ export async function chatComplete(opts: {
   };
 }
 
+// Sarvam AI REST TTS docs (bulbul:v3) allow up to 2,500 characters per request.
+export const SARVAM_TTS_MAX_CHARS = 2500;
+
+/**
+ * Trim text to maxChars without cutting mid-sentence (supports Latin and Devanagari terminators).
+ */
+export function trimAtSentenceBoundary(text: string, maxChars = SARVAM_TTS_MAX_CHARS): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  let lastEnd = -1;
+  for (let i = slice.length - 1; i >= 0; i -= 1) {
+    const ch = slice[i];
+    if (ch === "." || ch === "!" || ch === "?" || ch === "।" || ch === "॥" || ch === "\n") {
+      lastEnd = i + 1;
+      break;
+    }
+  }
+  if (lastEnd > 0) {
+    return slice.slice(0, lastEnd).trim();
+  }
+  // Fallback when there is no sentence terminator at all: break at the last whitespace boundary.
+  const lastSpace = slice.lastIndexOf(" ");
+  if (lastSpace > 0) {
+    return slice.slice(0, lastSpace).trim();
+  }
+  return slice;
+}
+
 const TtsSarvamResponseSchema = z.object({
   audios: z.array(z.string()).min(1),
   request_id: z.string().nullable().optional(),
@@ -374,10 +404,10 @@ export async function synthesizeSpeech(opts: {
   // Default speakers per Sarvam TTS docs: bulbul:v4-flash -> shubh_enhi_ads, bulbul:v3 -> shubh.
   const speaker = env.SARVAM_TTS_MODEL.includes("v4") ? "shubh_enhi_ads" : "shubh";
 
-  // Docs: language_code (required), text, model, speaker, output_audio_codec.
+  // Docs: language_code (required), text (max 2,500 chars for REST), model, speaker, output_audio_codec.
   // MP3 keeps the base64 response small enough for serverless response limits.
   const body = {
-    text: opts.text.slice(0, 500),
+    text: trimAtSentenceBoundary(opts.text, SARVAM_TTS_MAX_CHARS),
     language_code: opts.languageCode,
     speaker,
     model: env.SARVAM_TTS_MODEL,

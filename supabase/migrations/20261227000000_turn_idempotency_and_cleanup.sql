@@ -1,7 +1,7 @@
 -- Atomic per-session turn append, idempotency tracking, and scheduled expired-row cleanup.
 
 create table if not exists public.cp_turn_idempotency (
-  session_id text not null,
+  session_id text not null references public.cp_sessions(id) on delete cascade,
   idempotency_key text not null,
   status text not null check (status in ('in_progress', 'completed')),
   response jsonb,
@@ -9,6 +9,25 @@ create table if not exists public.cp_turn_idempotency (
   expires_at timestamptz not null,
   primary key (session_id, idempotency_key)
 );
+
+-- Ensure existing deployments also get the cascading foreign key.
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'cp_turn_idempotency_session_id_fkey'
+      and conrelid = 'public.cp_turn_idempotency'::regclass
+  ) then
+    delete from public.cp_turn_idempotency i
+    where not exists (select 1 from public.cp_sessions s where s.id = i.session_id);
+
+    alter table public.cp_turn_idempotency
+      add constraint cp_turn_idempotency_session_id_fkey
+      foreign key (session_id) references public.cp_sessions(id) on delete cascade;
+  end if;
+end;
+$$;
 
 create index if not exists idx_cp_turn_idempotency_expires_at
   on public.cp_turn_idempotency (expires_at);
@@ -30,16 +49,36 @@ language plpgsql
 security invoker
 set search_path = public, pg_temp
 as $$
+#variable_conflict use_column
 declare
   v_now timestamptz := now();
   v_existing public.cp_turn_idempotency%rowtype;
 begin
+  if p_session_id is null or length(p_session_id) = 0 or length(p_session_id) > 128 then
+    raise exception 'invalid_session_id';
+  end if;
+  if p_idempotency_key is null or length(p_idempotency_key) < 8 or length(p_idempotency_key) > 128 then
+    raise exception 'invalid_idempotency_key';
+  end if;
+  if p_ttl_sec is null or p_ttl_sec <= 0 then
+    raise exception 'invalid_ttl';
+  end if;
+
   perform pg_advisory_xact_lock(hashtext(p_session_id));
 
-  select * into v_existing
-  from public.cp_turn_idempotency
-  where session_id = p_session_id
-    and idempotency_key = p_idempotency_key;
+  if not exists (
+    select 1
+    from public.cp_sessions s
+    where s.id = p_session_id
+      and s.expires_at > v_now
+  ) then
+    raise exception 'session_not_found';
+  end if;
+
+  select ti.* into v_existing
+  from public.cp_turn_idempotency ti
+  where ti.session_id = p_session_id
+    and ti.idempotency_key = p_idempotency_key;
 
   if found and v_existing.expires_at > v_now then
     if v_existing.status = 'completed' then
@@ -50,8 +89,20 @@ begin
     return;
   end if;
 
-  insert into public.cp_turn_idempotency (session_id, idempotency_key, status, response, expires_at)
-  values (p_session_id, p_idempotency_key, 'in_progress', null, v_now + make_interval(secs => p_ttl_sec))
+  insert into public.cp_turn_idempotency as ti (
+    session_id,
+    idempotency_key,
+    status,
+    response,
+    expires_at
+  )
+  values (
+    p_session_id,
+    p_idempotency_key,
+    'in_progress',
+    null,
+    v_now + make_interval(secs => p_ttl_sec)
+  )
   on conflict (session_id, idempotency_key) do update
     set status = 'in_progress',
         response = null,
@@ -82,54 +133,88 @@ as $$
 declare
   v_now timestamptz := now();
   v_session public.cp_sessions%rowtype;
+  v_existing public.cp_turn_idempotency%rowtype;
   v_turns jsonb;
   v_scores jsonb;
 begin
+  if p_session_id is null or length(p_session_id) = 0 or length(p_session_id) > 128 then
+    raise exception 'invalid_session_id';
+  end if;
+  if p_idempotency_key is null or length(p_idempotency_key) < 8 or length(p_idempotency_key) > 128 then
+    raise exception 'invalid_idempotency_key';
+  end if;
+  if p_ttl_sec is null or p_ttl_sec <= 0 then
+    raise exception 'invalid_ttl';
+  end if;
+
   perform pg_advisory_xact_lock(hashtext(p_session_id));
 
   select * into v_session
-  from public.cp_sessions
-  where id = p_session_id
-    and expires_at > v_now
+  from public.cp_sessions s
+  where s.id = p_session_id
+    and s.expires_at > v_now
   for update;
 
   if not found then
     raise exception 'session_not_found';
   end if;
 
-  select coalesce(jsonb_agg(elem order by ord), '[]'::jsonb)
+  -- Strictly-once guard: if this idempotency key already completed, return without duplicating turns.
+  select ti.* into v_existing
+  from public.cp_turn_idempotency ti
+  where ti.session_id = p_session_id
+    and ti.idempotency_key = p_idempotency_key;
+
+  if found and v_existing.status = 'completed' and v_existing.expires_at > v_now then
+    return next v_session;
+    return;
+  end if;
+
+  select coalesce(jsonb_agg(sub.elem order by sub.ord), '[]'::jsonb)
   into v_turns
   from (
-    select elem, ord
+    select t.elem, t.ord
     from jsonb_array_elements(
       v_session.turns || jsonb_build_array(
-        jsonb_build_object('role', 'user', 'content', left(p_user_content, 1200)),
-        jsonb_build_object('role', 'assistant', 'content', left(p_assistant_content, 1200))
+        jsonb_build_object('role', 'user', 'content', left(coalesce(p_user_content, ''), 1200)),
+        jsonb_build_object('role', 'assistant', 'content', left(coalesce(p_assistant_content, ''), 1200))
       )
     ) with ordinality as t(elem, ord)
-    order by ord desc
+    order by t.ord desc
     limit 20
   ) sub;
 
-  select coalesce(jsonb_agg(elem order by ord), '[]'::jsonb)
+  select coalesce(jsonb_agg(sub.elem order by sub.ord), '[]'::jsonb)
   into v_scores
   from (
-    select elem, ord
+    select t.elem, t.ord
     from jsonb_array_elements(v_session.scores || jsonb_build_array(p_score)) with ordinality as t(elem, ord)
-    order by ord desc
+    order by t.ord desc
     limit 20
   ) sub;
 
-  update public.cp_sessions
+  update public.cp_sessions s
   set turns = v_turns,
       scores = v_scores,
-      scenario = coalesce(p_scenario, scenario),
+      scenario = coalesce(p_scenario, s.scenario),
       expires_at = v_now + make_interval(secs => p_ttl_sec)
-  where id = p_session_id
+  where s.id = p_session_id
   returning * into v_session;
 
-  insert into public.cp_turn_idempotency (session_id, idempotency_key, status, response, expires_at)
-  values (p_session_id, p_idempotency_key, 'completed', p_response, v_now + make_interval(secs => p_ttl_sec))
+  insert into public.cp_turn_idempotency (
+    session_id,
+    idempotency_key,
+    status,
+    response,
+    expires_at
+  )
+  values (
+    p_session_id,
+    p_idempotency_key,
+    'completed',
+    p_response,
+    v_now + make_interval(secs => p_ttl_sec)
+  )
   on conflict (session_id, idempotency_key) do update
     set status = 'completed',
         response = p_response,
@@ -152,11 +237,14 @@ security invoker
 set search_path = public, pg_temp
 as $$
 begin
+  if p_session_id is null or length(p_session_id) = 0 then
+    return;
+  end if;
   perform pg_advisory_xact_lock(hashtext(p_session_id));
-  delete from public.cp_turn_idempotency
-  where session_id = p_session_id
-    and idempotency_key = p_idempotency_key
-    and status = 'in_progress';
+  delete from public.cp_turn_idempotency ti
+  where ti.session_id = p_session_id
+    and ti.idempotency_key = p_idempotency_key
+    and ti.status = 'in_progress';
 end;
 $$;
 
@@ -188,17 +276,19 @@ revoke execute on function public.cp_cleanup_expired() from public, anon, authen
 grant execute on function public.cp_cleanup_expired() to service_role;
 
 -- Schedule hourly cleanup via pg_cron (idempotent).
-create extension if not exists pg_cron with schema pg_catalog;
+create extension if not exists pg_cron;
 
 do $$
 begin
-  if exists (select 1 from cron.job where jobname = 'cp_cleanup_expired_hourly') then
-    perform cron.unschedule('cp_cleanup_expired_hourly');
+  if to_regclass('cron.job') is not null then
+    if exists (select 1 from cron.job where jobname = 'cp_cleanup_expired_hourly') then
+      perform cron.unschedule('cp_cleanup_expired_hourly');
+    end if;
+    perform cron.schedule(
+      'cp_cleanup_expired_hourly',
+      '0 * * * *',
+      'select public.cp_cleanup_expired();'
+    );
   end if;
-  perform cron.schedule(
-    'cp_cleanup_expired_hourly',
-    '0 * * * *',
-    $job$select public.cp_cleanup_expired();$job$
-  );
 end;
 $$;

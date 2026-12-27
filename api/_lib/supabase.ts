@@ -31,6 +31,7 @@ export interface AppendTurnAtomicParams {
   assistantContent: string;
   score: Score;
   scenario: ScenarioKind;
+  currentQuestion?: string | null;
   response: unknown;
   ttlSec: number;
 }
@@ -53,6 +54,7 @@ const SessionRowSchema = z.object({
   turns: z.unknown(),
   scores: z.unknown(),
   scenario: z.string().nullable().optional(),
+  current_question: z.string().nullable().optional(),
 });
 
 const RateLimitRowSchema = z.object({
@@ -107,13 +109,14 @@ function rowToSession(row: z.infer<typeof SessionRowSchema>): SessionState | nul
     turns: row.turns,
     scores: row.scores,
     scenario: row.scenario ?? undefined,
+    currentQuestion: row.current_question ?? null,
   });
   return parsed.success ? parsed.data : null;
 }
 
 class SupabaseStore implements DataStore {
   async getSessionRecord(id: string): Promise<SessionState | null> {
-    const query = `id=eq.${encodeURIComponent(id)}&select=id,created_at,expires_at,turns,scores,scenario&limit=1`;
+    const query = `id=eq.${encodeURIComponent(id)}&select=id,created_at,expires_at,turns,scores,scenario,current_question&limit=1`;
     const res = await supabaseFetch(`/rest/v1/cp_sessions?${query}`, { method: "GET" });
     if (!res.ok) {
       throw new StoreUnavailableError(`Supabase GET failed (${String(res.status)}).`);
@@ -137,6 +140,7 @@ class SupabaseStore implements DataStore {
       turns: record.turns,
       scores: record.scores,
       scenario: record.scenario ?? null,
+      current_question: record.currentQuestion ?? null,
     };
     const res = await supabaseFetch("/rest/v1/cp_sessions?on_conflict=id", {
       method: "POST",
@@ -217,6 +221,7 @@ class SupabaseStore implements DataStore {
         p_scenario: params.scenario,
         p_response: params.response,
         p_ttl_sec: params.ttlSec,
+        p_current_question: params.currentQuestion ? params.currentQuestion.slice(0, 500) : null,
       }),
     });
     if (!res.ok) {
@@ -340,6 +345,7 @@ class MemoryStore implements DataStore {
         ].slice(-20),
         scores: [...entry.value.scores, params.score].slice(-20),
         scenario: params.scenario,
+        currentQuestion: params.currentQuestion ? params.currentQuestion.slice(0, 500) : entry.value.currentQuestion,
       };
       this.sessions.set(params.sessionId, { value: next, expiresAt: Date.now() + params.ttlSec * 1000 });
       this.idempotency.set(`${params.sessionId}:${params.idempotencyKey}`, {
