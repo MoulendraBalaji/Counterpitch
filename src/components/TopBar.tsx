@@ -9,6 +9,7 @@ export interface TopBarProps {
   extra?: ReactNode;
   /** Optional session menu items placed above the theme toggle. */
   onSummary?: () => void;
+  onShortcuts?: () => void;
   onPickOpponent?: () => void;
   onClearSession?: () => void;
   clearDisabled?: boolean;
@@ -21,6 +22,7 @@ export function TopBar({
   lead,
   extra,
   onSummary,
+  onShortcuts,
   onPickOpponent,
   onClearSession,
   clearDisabled = false,
@@ -87,6 +89,19 @@ export function TopBar({
                     }}
                   >
                     Summary
+                  </button>
+                ) : null}
+                {onShortcuts ? (
+                  <button
+                    type="button"
+                    className="topbar-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onShortcuts();
+                    }}
+                  >
+                    Shortcuts
                   </button>
                 ) : null}
                 {onPickOpponent ? (

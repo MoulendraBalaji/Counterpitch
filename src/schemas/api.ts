@@ -29,12 +29,26 @@ export const PersonaSchema = z
   .max(60)
   .regex(/^[a-zA-Z0-9 .,'-]+$/, "Persona contains unsupported characters.");
 
+export const JobDescriptionSchema = z
+  .string()
+  .trim()
+  .max(2000, "Keep the job description under 2000 characters.");
+
+export const PrismEvaluationSchema = z.object({
+  answered: z.boolean(),
+  answeredProb: z.number().min(0).max(1),
+  clarityScore: z.number().min(0).max(5),
+  directnessScore: z.number().min(0).max(5),
+});
+export type PrismEvaluation = z.infer<typeof PrismEvaluationSchema>;
+
 export const StartRoundRequestSchema = z.object({
   scenario: ScenarioKindSchema,
   difficulty: DifficultySchema.default("standard"),
   languageCode: LanguageCodeSchema.default("en-IN"),
   mode: z.enum(["pick", "generate"]).optional(),
   persona: PersonaSchema.optional(),
+  jobDescription: JobDescriptionSchema.optional(),
 });
 export type StartRoundRequest = z.infer<typeof StartRoundRequestSchema>;
 
@@ -51,6 +65,25 @@ export const StartRoundResponseSchema = z.object({
 });
 export type StartRoundResponse = z.infer<typeof StartRoundResponseSchema>;
 
+export const HintRequestSchema = z.object({
+  scenario: ScenarioKindSchema,
+  difficulty: DifficultySchema.default("standard"),
+  languageCode: LanguageCodeSchema.default("en-IN"),
+  question: z.string().trim().max(500).optional(),
+});
+export type HintRequest = z.infer<typeof HintRequestSchema>;
+
+export const HintResponseSchema = z.object({
+  requestId: z.string(),
+  tip: z.string().min(1).max(600),
+  languageCode: LanguageCodeSchema,
+  translated: z.boolean(),
+  audioBase64: z.string().max(8_000_000).nullable(),
+  audioMime: z.string().max(40).nullable(),
+  audioWarning: z.string().max(200).nullable(),
+});
+export type HintResponse = z.infer<typeof HintResponseSchema>;
+
 export const TurnRequestSchema = z.object({
   scenario: ScenarioKindSchema,
   difficulty: DifficultySchema.default("standard"),
@@ -63,6 +96,10 @@ export const TurnRequestSchema = z.object({
     .max(1200, "Keep your answer under 1200 characters."),
   /** Optional: which persona/role to spar with. */
   persona: PersonaSchema.optional(),
+  /** Optional: pasted job description to tailor feedback and follow-ups. */
+  jobDescription: JobDescriptionSchema.optional(),
+  /** When true, evaluate against the same currentQuestion and do not advance it. */
+  retry: z.boolean().optional(),
 });
 export type TurnRequest = z.infer<typeof TurnRequestSchema>;
 
@@ -83,6 +120,8 @@ export const TurnResponseSchema = z.object({
   requestId: z.string(),
   question: z.string().max(500).optional(),
   nextQuestion: z.string().max(500).optional(),
+  isRetry: z.boolean().optional(),
+  prism: PrismEvaluationSchema.nullable().optional(),
   transcript: z.string().max(1200),
   rebuttal: z.string().max(900),
   coaching: z.string().max(500),
@@ -128,4 +167,3 @@ export const SessionStateSchema = z.object({
   currentQuestion: z.string().max(500).nullable().optional(),
 });
 export type SessionState = z.infer<typeof SessionStateSchema>;
-

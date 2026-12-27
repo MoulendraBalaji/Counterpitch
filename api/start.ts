@@ -33,8 +33,9 @@ export default withJsonHandler(
   },
   async ({ res, requestId, session }, body) => {
     const deadlineMs = Date.now() + START_DEADLINE_MS;
+    const hasJd = Boolean(body.jobDescription && body.jobDescription.trim().length > 0);
     const shouldGenerate =
-      body.mode === "generate" || (body.mode !== "pick" && body.languageCode !== "en-IN");
+      body.mode === "generate" || hasJd || (body.mode !== "pick" && body.languageCode !== "en-IN");
 
     let question: string;
     let source: "picked" | "generated" = "picked";
@@ -46,6 +47,7 @@ export default withJsonHandler(
         difficulty: body.difficulty,
         languageCode: body.languageCode,
         persona: body.persona,
+        jobDescription: body.jobDescription,
       });
       const generated = await chatComplete({
         messages: [

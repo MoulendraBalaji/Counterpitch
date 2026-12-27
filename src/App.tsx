@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
-import type { Difficulty, LanguageCode, ScenarioKind, TurnResponse, TurnStage } from "./schemas/api";
+import type { Difficulty, HintResponse, LanguageCode, ScenarioKind, TurnResponse, TurnStage } from "./schemas/api";
 import { LANGUAGES } from "./schemas/languages";
-import { ApiClientError, bootstrapSession, resetSession, sendAudio, sendTurn, startRound } from "./services/api";
+import { ApiClientError, bootstrapSession, fetchHint, resetSession, sendAudio, sendTurn, startRound } from "./services/api";
 import { useTheme } from "./hooks/useTheme";
 import { useRecorder } from "./hooks/useRecorder";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
@@ -25,6 +25,10 @@ import { SparringTurnTimeline } from "./components/SparringTurnTimeline";
 import { SessionExpiryPill } from "./components/SessionExpiryPill";
 import { EmptyStatePromptCard } from "./components/EmptyStatePromptCard";
 import { SessionSummaryModal } from "./components/SessionSummaryModal";
+import { RoundProgress } from "./components/RoundProgress";
+import { ScoreTrend } from "./components/ScoreTrend";
+import { RetryCompare } from "./components/RetryCompare";
+import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import {
   Button,
   ConfirmDialog,
@@ -103,10 +107,17 @@ export function App(): ReactElement {
   const [languageCode, setLanguageCode] = useState<LanguageCode>("en-IN");
   const [answer, setAnswer] = useState("");
   const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
+  const [questionNumber, setQuestionNumber] = useState(1);
   const [questionAudio, setQuestionAudio] = useState<{ base64: string; mime: string; key: number } | null>(null);
   const [questionAudioWarning, setQuestionAudioWarning] = useState<string | null>(null);
   const [questionSource, setQuestionSource] = useState<"opening" | "follow-up">("opening");
   const [startingRound, setStartingRound] = useState(false);
+  const [jobDescription, setJobDescription] = useState("");
+  const [retryMode, setRetryMode] = useState(false);
+  const [hintLoading, setHintLoading] = useState(false);
+  const [translatedHint, setTranslatedHint] = useState<HintResponse | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [goalOpenedOnce, setGoalOpenedOnce] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -156,13 +167,20 @@ export function App(): ReactElement {
     difficulty: Difficulty;
     languageCode: LanguageCode;
     mode?: "pick" | "generate";
+    jobDescription?: string;
   }): Promise<void> => {
     if (!online) return;
     const seq = ++startSeqRef.current;
     setStartingRound(true);
     setQuestionAudioWarning(null);
+    setTranslatedHint(null);
+    setRetryMode(false);
     try {
-      const started = await startRound(opts);
+      const jd = (opts.jobDescription ?? jobDescription).trim();
+      const started = await startRound({
+        ...opts,
+        jobDescription: jd.length > 0 ? jd : undefined,
+      });
       if (seq !== startSeqRef.current) return;
       setCurrentQuestion(started.question);
       setQuestionSource("opening");
@@ -187,7 +205,33 @@ export function App(): ReactElement {
     } finally {
       if (seq === startSeqRef.current) setStartingRound(false);
     }
-  }, [online]);
+  }, [online, jobDescription]);
+
+  const handleRequestHint = useCallback(async (): Promise<void> => {
+    if (hintLoading || !online) return;
+    setHintLoading(true);
+    setError(null);
+    try {
+      const tip = await fetchHint({
+        scenario,
+        difficulty: currentDifficulty,
+        languageCode,
+        question: currentQuestion ?? undefined,
+      });
+      setTranslatedHint(tip);
+      setNotice(tip.audioWarning
+        ? { message: tip.audioWarning, state: "error" }
+        : { message: tip.translated ? "Translated hint ready." : "Hint ready.", state: "success" });
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setError({ message: err.message, requestId: err.requestId });
+      } else {
+        setError({ message: "Could not load hint right now.", requestId: null });
+      }
+    } finally {
+      setHintLoading(false);
+    }
+  }, [hintLoading, online, scenario, currentDifficulty, languageCode, currentQuestion]);
 
   // Always land at the top when switching between guided, entry, and practice phases.
   useEffect(() => {
@@ -258,12 +302,15 @@ export function App(): ReactElement {
     setStreaming(false);
     setStreamedStage(null);
     try {
+      const jd = jobDescription.trim();
       const response = await sendTurn(
         {
           scenario,
           difficulty: currentDifficulty,
           answer: answer.trim(),
           languageCode,
+          jobDescription: jd.length > 0 ? jd : undefined,
+          retry: retryMode || undefined,
         },
         {
           onStreaming: () => { setStreaming(true); },
@@ -271,15 +318,24 @@ export function App(): ReactElement {
         },
       );
       const roundId = roundIdRef.current++;
+      const nextCount = Math.min(10, rounds.length + 1);
       setRounds((prev) => [...prev.slice(-9), { id: roundId, response }]);
       setSelectedRoundId(roundId);
-      setFeedbackTab("reply");
-      if (response.nextQuestion) {
+      setFeedbackTab(response.isRetry ? "compare" : "reply");
+      setTranslatedHint(null);
+      if (response.isRetry) {
+        setRetryMode(false);
+      } else if (response.nextQuestion) {
         setCurrentQuestion(response.nextQuestion);
+        setQuestionNumber((n) => n + 1);
         setQuestionSource("follow-up");
         // Avoid auto-playing two players simultaneously; latest round card holds the rebuttal audio.
         setQuestionAudio(null);
         setQuestionAudioWarning(null);
+      }
+      if (!goalOpenedOnce && nextCount >= 5) {
+        setGoalOpenedOnce(true);
+        setSummaryOpen(true);
       }
       setStatus(null);
       setNotice(response.audioWarning
@@ -299,9 +355,52 @@ export function App(): ReactElement {
     }
   }
 
+  // Keyboard shortcuts: R to record/stop (ignored while typing), Ctrl/Cmd+Enter to send.
+  const handleRecordRef = useRef(handleRecord);
+  handleRecordRef.current = handleRecord;
+  const submitAnswerRef = useRef(submitAnswer);
+  submitAnswerRef.current = submitAnswer;
+
+  useEffect(() => {
+    if (phase !== "practice") return;
+    const onKey = (ev: KeyboardEvent): void => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        void submitAnswerRef.current();
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key.toLowerCase() !== "r") return;
+      const target = ev.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (summaryOpen || confirmOpen || shortcutsOpen) return;
+      ev.preventDefault();
+      handleRecordRef.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); };
+  }, [phase, summaryOpen, confirmOpen, shortcutsOpen]);
+
   async function handleSubmit(ev: FormEvent): Promise<void> {
     ev.preventDefault();
     await submitAnswer();
+  }
+
+  function startRetryQuestion(q?: string): void {
+    if (q) setCurrentQuestion(q);
+    setRetryMode(true);
+    setQuestionAudio(null);
+    setAnswer("");
+    answerRef.current?.focus();
+    setNotice({ message: "Retry mode active — answer the same question again to compare scores.", state: "default" });
   }
 
   async function handleClearSession(): Promise<void> {
@@ -314,6 +413,10 @@ export function App(): ReactElement {
       setSelectedRoundId(null);
       setFeedbackTab("reply");
       setCurrentQuestion(null);
+      setQuestionNumber(1);
+      setRetryMode(false);
+      setTranslatedHint(null);
+      setGoalOpenedOnce(false);
       setQuestionAudio(null);
       setQuestionAudioWarning(null);
       setQuestionSource("opening");
@@ -375,6 +478,7 @@ export function App(): ReactElement {
             ) : null}
             extra={<SessionExpiryPill createdAt={sessionCreatedAt} />}
             onSummary={phase === "practice" ? () => { setSummaryOpen(true); } : undefined}
+            onShortcuts={phase === "practice" ? () => { setShortcutsOpen(true); } : undefined}
             onPickOpponent={phase === "practice" ? () => { setPhase("entry"); } : undefined}
             onClearSession={() => { setConfirmOpen(true); }}
             clearDisabled={busy || !online}
@@ -473,24 +577,46 @@ export function App(): ReactElement {
                     <div className="round-settings-item">
                       <LanguagePicker value={languageCode} onChange={setLanguageCode} disabled={busy || !online || recorder.recording} />
                     </div>
+                    <div className="round-settings-item" style={{ gridColumn: "1 / -1" }}>
+                      <label className="field-label" htmlFor="job-description" style={{ marginBottom: 4 }}>
+                        Optional job description (tailors questions)
+                      </label>
+                      <textarea
+                        id="job-description"
+                        className="jd-textarea"
+                        value={jobDescription}
+                        maxLength={2000}
+                        placeholder="Paste a role summary or key requirements to tailor your questions…"
+                        disabled={busy || !online}
+                        onChange={(ev) => { setJobDescription(ev.target.value); }}
+                      />
+                    </div>
                   </div>
                 ) : null}
 
-                <SparringTurnTimeline
-                  entries={rounds.map((r, i) => ({
-                    id: r.id,
-                    turnNumber: i + 1,
-                    totalScore: r.response.score.total,
-                  }))}
-                  selectedId={activeRound?.id ?? null}
-                  onSelect={(roundId) => { setSelectedRoundId(roundId); }}
-                />
+                <div className="workspace-progress-row">
+                  <RoundProgress
+                    completed={rounds.length}
+                    goal={5}
+                    onOpenSummary={() => { setSummaryOpen(true); }}
+                  />
+                  <SparringTurnTimeline
+                    entries={rounds.map((r, i) => ({
+                      id: r.id,
+                      turnNumber: i + 1,
+                      totalScore: r.response.score.total,
+                    }))}
+                    selectedId={activeRound?.id ?? null}
+                    onSelect={(roundId) => { setSelectedRoundId(roundId); }}
+                  />
+                </div>
               </div>
 
               <form className="workspace-grid" onSubmit={(ev) => { void handleSubmit(ev); }} aria-busy={busy}>
                 <section className="panel workspace-panel workspace-panel--left" aria-label="Your answer">
                   <QuestionCard
                     question={currentQuestion}
+                    questionNumber={questionNumber}
                     source={questionSource}
                     startingRound={startingRound}
                     orbActive={recorder.recording || busy}
@@ -500,7 +626,10 @@ export function App(): ReactElement {
                     audio={questionAudio}
                     audioWarning={questionAudioWarning}
                     disabled={busy || !online || recorder.recording}
+                    hintLoading={hintLoading}
+                    onHint={() => { void handleRequestHint(); }}
                     onNewQuestion={() => {
+                      setQuestionNumber((n) => n + 1);
                       void loadOpeningQuestion({
                         scenario,
                         difficulty: currentDifficulty,
@@ -510,8 +639,43 @@ export function App(): ReactElement {
                     }}
                   />
 
+                  {translatedHint ? (
+                    <div className="hint-card" aria-label="Translated hint">
+                      <div className="summary-modal-head" style={{ alignItems: "center" }}>
+                        <span className="ui-label" style={{ margin: 0 }}>
+                          {translatedHint.translated ? `Hint (${translatedHint.languageCode})` : "Hint"}
+                        </span>
+                        <Button label="Dismiss" variant="ghost" onClick={() => { setTranslatedHint(null); }} />
+                      </div>
+                      <p className="coaching" style={{ margin: "6px 0 0" }}>{translatedHint.tip}</p>
+                      {translatedHint.audioBase64 && translatedHint.audioMime ? (
+                        <RebuttalAudioPlayer
+                          audioBase64={translatedHint.audioBase64}
+                          mime={translatedHint.audioMime}
+                          label="Hear the hint"
+                          onSpeakingChange={handleSpeakingChange}
+                        />
+                      ) : translatedHint.audioWarning ? (
+                        <p className="status" role="status">{translatedHint.audioWarning}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
                   <div className="transcript-box">
                     <label className="field-label" htmlFor="answer" style={{ marginBottom: 4 }}>Your answer</label>
+                    {retryMode ? (
+                      <div className="retry-banner" role="status">
+                        <span>Retrying current question to compare scores.</span>
+                        <button
+                          type="button"
+                          className="live-preview-clear"
+                          style={{ margin: 0 }}
+                          onClick={() => { setRetryMode(false); }}
+                        >
+                          Cancel retry
+                        </button>
+                      </div>
+                    ) : null}
                     <textarea
                       id="answer"
                       ref={answerRef}
@@ -645,9 +809,22 @@ export function App(): ReactElement {
                     >
                       {feedbackTab === "reply" ? (
                         <div role="tabpanel" aria-label="Reply">
-                          <p className="ui-label">Turn {String(selectedIndex + 1)}</p>
+                          <p className="ui-label">Turn {String(selectedIndex + 1)}{activeRound.response.isRetry ? " · Retry" : ""}</p>
                           {activeRound.response.question ? (
                             <p className="round-question-ref">Q: {activeRound.response.question}</p>
+                          ) : null}
+                          {activeRound.response.prism ? (
+                            <div className="prism-pill-row" aria-label="Sarvam Prism check">
+                              <span
+                                className="prism-pill"
+                                data-answered={activeRound.response.prism.answered ? "yes" : "no"}
+                              >
+                                Answered: {activeRound.response.prism.answered ? "yes" : "no"}
+                              </span>
+                              <span className="prism-meta">
+                                Clarity {activeRound.response.prism.clarityScore.toFixed(1)}/5 · Directness {activeRound.response.prism.directnessScore.toFixed(1)}/5
+                              </span>
+                            </div>
                           ) : null}
                           <div className="bubble-stack">
                             <TranscriptBubble role="user" label="Your answer" text={activeRound.response.transcript} />
@@ -665,6 +842,14 @@ export function App(): ReactElement {
                               {activeRound.response.audioWarning ?? "Audio narration is unavailable for this turn."}
                             </p>
                           )}
+                          <div style={{ marginTop: 12 }}>
+                            <Button
+                              label="Retry this question"
+                              variant="secondary"
+                              disabled={!online}
+                              onClick={() => { startRetryQuestion(activeRound.response.question); }}
+                            />
+                          </div>
                         </div>
                       ) : null}
 
@@ -691,20 +876,33 @@ export function App(): ReactElement {
                               label={`Turn ${String(selectedIndex + 1)} metrics`}
                             />
                           </div>
+                          <div style={{ marginTop: 12 }}>
+                            <ScoreTrend totals={rounds.map((r) => r.response.score.total)} />
+                          </div>
                         </div>
                       ) : null}
 
                       {feedbackTab === "compare" ? (
                         <div role="tabpanel" aria-label="Compare">
                           {previousRound ? (
-                            <AnswerDiffHighlighter
-                              previous={previousRound.response.transcript}
-                              current={activeRound.response.transcript}
-                            />
+                            <>
+                              <RetryCompare
+                                question={activeRound.response.question}
+                                before={previousRound.response.score}
+                                after={activeRound.response.score}
+                                onRetry={() => { startRetryQuestion(activeRound.response.question); }}
+                              />
+                              <AnswerDiffHighlighter
+                                previous={previousRound.response.transcript}
+                                current={activeRound.response.transcript}
+                              />
+                            </>
                           ) : (
-                            <p className="status">
-                              Answer a second turn to compare word-by-word changes against your first attempt.
-                            </p>
+                            <RetryCompare
+                              question={activeRound.response.question}
+                              before={activeRound.response.score}
+                              onRetry={() => { startRetryQuestion(activeRound.response.question); }}
+                            />
                           )}
                         </div>
                       ) : null}
@@ -723,6 +921,8 @@ export function App(): ReactElement {
           ) : null}
         </main>
       </div>
+
+      <ShortcutsHelp open={shortcutsOpen} onClose={() => { setShortcutsOpen(false); }} />
 
       <SessionSummaryModal
         open={summaryOpen}

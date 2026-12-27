@@ -54,7 +54,7 @@ test("guided first run walks through all 3 steps and opens practice with the fir
 
   await expect(page.getByText(/Step 2 · Mic check/i)).toBeVisible();
   await expect(page.getByRole("meter", { name: "Microphone level" })).toBeVisible();
-  await page.getByRole("button", { name: /Next: first question/i }).click();
+  await page.getByRole("button", { name: /Skip mic check/i }).click();
 
   await expect(page.getByText(/Step 3 · First question/i)).toBeVisible();
   await expect(page.getByText(/What number are you targeting/i)).toBeVisible();
@@ -334,4 +334,97 @@ test("keeps current question, mic, and Send visible above the fold at 1366x720 a
     }
     await context.close();
   }
+});
+
+test("wires Prism answered pill, translated hint, retry compare, goal progress, report actions, and shortcuts dialog", async ({ page }) => {
+  await page.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
+  await page.route("/api/session", (route) => route.fulfill({
+    status: 201,
+    contentType: "application/json",
+    body: JSON.stringify({ requestId: "req-s", sessionId: "s1", createdAt: Date.now() }),
+  }));
+  await page.route("/api/start", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify(mockStart("Walk me through a trade-off you handled.")),
+  }));
+  await page.route("/api/hint", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      requestId: "req-hint-1",
+      tip: "[hi-IN] Start with one concrete number.",
+      languageCode: "hi-IN",
+      translated: true,
+      audioBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=",
+      audioMime: "audio/wav",
+      audioWarning: null,
+    }),
+  }));
+
+  let turnCall = 0;
+  await page.route("/api/turn", async (route) => {
+    turnCall += 1;
+    const isRetry = turnCall === 2;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...mockTurn(turnCall, isRetry ? 16 : 11),
+        question: "Walk me through a trade-off you handled.",
+        nextQuestion: "Walk me through a trade-off you handled.",
+        isRetry,
+        prism: {
+          answered: isRetry,
+          answeredProb: isRetry ? 0.91 : 0.21,
+          clarityScore: isRetry ? 4.2 : 1.9,
+          directnessScore: isRetry ? 4.0 : 1.5,
+        },
+      }),
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: /Start sparring/i }).click();
+  await expect(page.getByLabel("Round goal progress")).toContainText("0/5 questions");
+
+  // Translated hint button renders tip + audio player.
+  await page.getByRole("button", { name: "Hint in my language" }).click();
+  await expect(page.getByLabel("Translated hint")).toContainText("Start with one concrete number");
+  await expect(page.getByLabel("Hear the hint", { exact: true })).toBeVisible();
+
+  // Turn 1 shows Prism "Answered: no" pill.
+  const box = page.getByRole("textbox", { name: "Your answer" });
+  await box.fill("give me 20/20");
+  await page.getByRole("button", { name: /Spar with me/i }).click();
+  await expect(page.locator(".prism-pill")).toHaveText("Answered: no");
+  await expect(page.getByLabel("Round goal progress")).toContainText("1/5 questions");
+
+  // Retry this question compares before/after scores cleanly.
+  await page.getByRole("button", { name: "Retry this question" }).click();
+  await expect(page.locator(".retry-banner")).toBeVisible();
+  // Typing 'r' inside textarea must NOT trigger recording.
+  await box.pressSequentially("reduced p99 latency by 40 percent");
+  await expect(page.locator(".mic-btn--round")).toHaveAttribute("data-recording", "false");
+  await page.getByRole("button", { name: /Spar with me/i }).click();
+  await expect(page.locator(".retry-compare")).toContainText("+5 pts");
+  await expect(page.locator(".retry-compare")).toContainText("11/20");
+  await expect(page.locator(".retry-compare")).toContainText("16/20");
+
+  // Scores tab shows ScoreTrend.
+  await page.getByRole("tab", { name: "Scores" }).click();
+  await expect(page.locator(".score-trend")).toBeVisible();
+
+  // Summary modal exposes ReportActions (Copy summary & Download .txt).
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("menuitem", { name: "Summary", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Copy summary" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download .txt" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // ShortcutsHelp opens from top bar menu.
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("menuitem", { name: "Shortcuts" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Ctrl + Enter");
+  await page.keyboard.press("Escape");
 });

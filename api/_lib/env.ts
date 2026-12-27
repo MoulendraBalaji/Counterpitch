@@ -23,6 +23,8 @@ const EnvSchema = z.object({
   SARVAM_BUCKET_STT_MAX: z.coerce.number().int().positive().default(20),
   SARVAM_BUCKET_TTS_MAX: z.coerce.number().int().positive().default(20),
   SARVAM_BUCKET_CHAT_MAX: z.coerce.number().int().positive().default(20),
+  SARVAM_BUCKET_PRISM_MAX: z.coerce.number().int().positive().default(20),
+  SARVAM_BUCKET_TRANSLATE_MAX: z.coerce.number().int().positive().default(20),
   SARVAM_BUCKET_WINDOW_SEC: z.coerce.number().int().positive().default(60),
   MAX_BODY_BYTES: z.coerce.number().int().positive().default(65536),
   // 3 MiB raw audio -> 4 MiB base64 -> fits safely inside Vercel's 4.5 MB request body limit.

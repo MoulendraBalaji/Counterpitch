@@ -21,6 +21,13 @@ const COMPONENTS = [
   "Skeleton",
   "ConfirmDialog",
   "EmptyState",
+  "QuestionCard",
+  "MicCheck",
+  "RoundProgress",
+  "ScoreTrend",
+  "RetryCompare",
+  "ReportActions",
+  "ShortcutsHelp",
 ] as const;
 
 for (const viewport of VIEWPORTS) {

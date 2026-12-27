@@ -62,11 +62,16 @@ test.describe("practice interactions", () => {
   });
 });
 
-test("component preview exposes all 13 components in 8 states without width shift on loading", async ({ page }) => {
+test("component preview exposes all 20 components in 8 states without width shift on loading", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto("/components");
   for (const state of ["default", "hover", "pressed", "focus", "loading", "disabled", "success", "error"]) {
     await expect(page.getByText(state, { exact: true }).first()).toBeVisible();
+  }
+  // Original 13 + 7 new components (QuestionCard, MicCheck, RoundProgress, ScoreTrend, RetryCompare, ReportActions, ShortcutsHelp).
+  expect(await page.locator("section.preview-section").count()).toBe(20);
+  for (const name of ["QuestionCard", "MicCheck", "RoundProgress", "ScoreTrend", "RetryCompare", "ReportActions", "ShortcutsHelp"]) {
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   }
   const buttonSection = page.locator("section[aria-labelledby='preview-Button']");
   const defaultBtn = buttonSection.locator(".preview-cell").nth(0).locator("button");

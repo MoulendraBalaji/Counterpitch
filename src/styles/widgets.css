@@ -512,6 +512,334 @@ textarea.answer--compact {
   }
 }
 
+/* New 7 sparring widgets: MicCheck, RoundProgress, ScoreTrend, RetryCompare, ReportActions, ShortcutsHelp, Prism pill */
+.question-card-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mic-check-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mic-check-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mic-heard-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mint) 16%, transparent);
+  color: var(--mint);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.mic-check-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.round-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.round-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.round-progress-pct {
+  font-size: 0.76rem;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.round-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ghost);
+  overflow: hidden;
+}
+
+.round-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brand);
+  transition: width var(--motion-slow) var(--ease-out);
+}
+
+.round-progress[data-state="success"] .round-progress-fill {
+  background: var(--mint);
+}
+
+.score-trend {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.score-trend-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.score-trend-meta {
+  font-size: 0.76rem;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.score-trend-svg {
+  width: 100%;
+  height: 44px;
+  display: block;
+}
+
+.score-trend-base {
+  stroke: var(--ghost);
+  stroke-width: 1;
+}
+
+.score-trend-line {
+  stroke: var(--brand);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.score-trend-dot {
+  fill: var(--mint);
+  stroke: var(--surface-2);
+  stroke-width: 1.5;
+}
+
+.retry-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.retry-compare-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.retry-compare-q {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+}
+
+.retry-delta {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.retry-delta--up {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+
+.retry-delta--down {
+  color: var(--coral);
+  border-color: var(--coral);
+}
+
+.retry-compare-totals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.retry-score-box {
+  padding: 8px 12px;
+  border-radius: 1rem;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.retry-score-box strong {
+  font-family: var(--font-head);
+  font-size: 1.25rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.retry-dim-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.retry-dim-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.86rem;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.retry-dim-vals {
+  font-variant-numeric: tabular-nums;
+}
+
+.retry-up {
+  font-style: normal;
+  color: var(--mint);
+}
+
+.retry-down {
+  font-style: normal;
+  color: var(--coral);
+}
+
+.report-actions-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.shortcuts-dialog {
+  width: min(100%, 440px);
+}
+
+.shortcuts-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.9rem;
+}
+
+.shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ghost);
+  background: var(--surface-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.prism-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 6px 0 10px;
+}
+
+.prism-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.prism-pill[data-answered="yes"] {
+  color: var(--mint);
+  border-color: color-mix(in srgb, var(--mint) 45%, transparent);
+}
+
+.prism-pill[data-answered="no"] {
+  color: var(--coral);
+  border-color: color-mix(in srgb, var(--coral) 45%, transparent);
+}
+
+.prism-meta {
+  font-size: 0.76rem;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.hint-card {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--line));
+  background: var(--surface-2);
+}
+
+.jd-textarea {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: 8px 10px;
+  font-size: 0.86rem;
+}
+
+.retry-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--brand) 10%, transparent);
+  color: var(--brand);
+  font-size: 0.82rem;
+}
+
 /* Styles for the 13 interactive sparring widgets. */
 
 /* 1. WaveformVisualizer */

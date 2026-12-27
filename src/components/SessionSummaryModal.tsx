@@ -1,7 +1,9 @@
 import { useEffect, useRef, type ReactElement } from "react";
 import type { TurnResponse } from "../schemas/api";
 import { MetricBarGroup } from "./MetricBarGroup";
+import { ReportActions } from "./ReportActions";
 import { ScoreRadarChart } from "./ScoreRadarChart";
+import { ScoreTrend } from "./ScoreTrend";
 import { Button } from "./ui";
 
 export interface SummaryRound {
@@ -104,12 +106,20 @@ export function SessionSummaryModal({
               <MetricBarGroup values={averages} label="Average dimension scores" />
             </div>
 
+            <div style={{ marginTop: 12 }}>
+              <ScoreTrend totals={rounds.map((r) => r.response.score.total)} />
+            </div>
+
             {best ? (
               <div className="summary-best">
                 <span className="ui-label" style={{ margin: 0 }}>Strongest note</span>
                 <p style={{ margin: "4px 0 0" }}>{best.response.score.note || best.response.coaching}</p>
               </div>
             ) : null}
+
+            <div style={{ marginTop: 14 }}>
+              <ReportActions rounds={rounds} />
+            </div>
           </>
         ) : (
           <p className="ui-note">Complete at least one sparring turn to see your radar chart and score breakdown.</p>

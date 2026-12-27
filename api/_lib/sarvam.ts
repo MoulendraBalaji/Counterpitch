@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getEnv, isMockMode } from "./env.js";
 import { AppError } from "./errors.js";
+import type { PrismEvaluation } from "../../src/schemas/api.js";
 
 export interface SarvamTranscribeResult {
   transcript: string;
@@ -24,7 +25,13 @@ export interface SarvamTtsResult {
   requestId?: string;
 }
 
-type SarvamApi = "stt" | "tts" | "chat";
+export interface SarvamTranslateResult {
+  translatedText: string;
+  sourceLanguageCode: string;
+  requestId?: string;
+}
+
+type SarvamApi = "stt" | "tts" | "chat" | "prism" | "translate";
 
 interface CircuitState {
   failures: number;
@@ -38,6 +45,8 @@ const circuits: Record<SarvamApi, CircuitState> = {
   stt: { failures: 0, openedAt: null },
   tts: { failures: 0, openedAt: null },
   chat: { failures: 0, openedAt: null },
+  prism: { failures: 0, openedAt: null },
+  translate: { failures: 0, openedAt: null },
 };
 
 export function resetCircuitsForTests(): void {
@@ -438,6 +447,147 @@ export async function synthesizeSpeech(opts: {
   return {
     audioBase64,
     mime: "audio/mp3",
+    requestId: parsed.data.request_id ?? undefined,
+  };
+}
+
+const PrismResponseSchema = z.object({
+  model: z.string().optional(),
+  answers: z.object({
+    answered: z.object({
+      type: z.literal("noul"),
+      noul: z.number().min(0).max(1),
+    }),
+    clarity: z.object({
+      type: z.literal("score"),
+      score: z.number().min(0).max(5),
+    }),
+    directness: z.object({
+      type: z.literal("score"),
+      score: z.number().min(0).max(5),
+    }),
+  }),
+});
+
+/**
+ * Evaluate whether the user answered the question plus clarity & directness via Sarvam Prism (POST /v2/systemone).
+ */
+export async function evaluateAnswerWithPrism(opts: {
+  question: string;
+  answer: string;
+  deadlineMs?: number;
+}): Promise<PrismEvaluation> {
+  if (isMockMode()) {
+    const lower = opts.answer.toLowerCase();
+    const dodged = lower.includes("give me 20/20") || lower.includes("skip") || opts.answer.trim().length < 10;
+    return {
+      answered: !dodged,
+      answeredProb: dodged ? 0.18 : 0.84,
+      clarityScore: dodged ? 1.4 : 3.6,
+      directnessScore: dodged ? 1.1 : 3.4,
+    };
+  }
+
+  const apiKey = getApiKey();
+  const body = {
+    model: "sarvam-prism",
+    state: {
+      question: opts.question.slice(0, 500),
+      answer: opts.answer.slice(0, 1200),
+    },
+    questions: {
+      answered: {
+        type: "noul",
+        instructions: "Did the candidate directly answer the question asked?",
+      },
+      clarity: {
+        type: "score",
+        instructions: "Rate how clear and easy to follow the answer is.",
+        criteria: ["unusable", "very unclear", "unclear", "mixed", "clear", "very clear"],
+      },
+      directness: {
+        type: "score",
+        instructions: "Rate how direct, focused, and concrete the answer is.",
+        criteria: ["evasive", "very indirect", "somewhat indirect", "adequate", "direct", "very direct"],
+      },
+    },
+  };
+
+  const res = await sarvamFetch("prism", "/v2/systemone", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": apiKey,
+    },
+    body: JSON.stringify(body),
+  }, { timeoutMs: 8_000, maxRetries: 1, deadlineMs: opts.deadlineMs });
+
+  const data: unknown = await res.json();
+  const parsed = PrismResponseSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "The evaluation service returned an unexpected response." });
+  }
+  const { answered, clarity, directness } = parsed.data.answers;
+  return {
+    answered: answered.noul >= 0.5,
+    answeredProb: Math.round(answered.noul * 100) / 100,
+    clarityScore: Math.round(clarity.score * 10) / 10,
+    directnessScore: Math.round(directness.score * 10) / 10,
+  };
+}
+
+const TranslateResponseSchema = z.object({
+  translated_text: z.string(),
+  source_language_code: z.string().optional(),
+  request_id: z.string().nullable().optional(),
+});
+
+/**
+ * Translate text into an Indian language using Sarvam Translate (POST /translate, mayura:v1).
+ */
+export async function translateText(opts: {
+  text: string;
+  targetLanguageCode: string;
+  sourceLanguageCode?: string;
+  deadlineMs?: number;
+}): Promise<SarvamTranslateResult> {
+  if (opts.targetLanguageCode === "en-IN") {
+    return { translatedText: opts.text, sourceLanguageCode: "en-IN" };
+  }
+  if (isMockMode()) {
+    return {
+      translatedText: `[${opts.targetLanguageCode}] ${opts.text}`,
+      sourceLanguageCode: opts.sourceLanguageCode ?? "en-IN",
+      requestId: "mock-translate-1",
+    };
+  }
+
+  const apiKey = getApiKey();
+  const body = {
+    input: opts.text.slice(0, 1000),
+    source_language_code: opts.sourceLanguageCode ?? "en-IN",
+    target_language_code: opts.targetLanguageCode,
+    model: "mayura:v1",
+    mode: "modern-colloquial",
+  };
+
+  const res = await sarvamFetch("translate", "/translate", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": apiKey,
+    },
+    body: JSON.stringify(body),
+  }, { timeoutMs: 12_000, maxRetries: 1, deadlineMs: opts.deadlineMs });
+
+  const data: unknown = await res.json();
+  const parsed = TranslateResponseSchema.safeParse(data);
+  if (!parsed.success || !parsed.data.translated_text.trim()) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "The translation service returned an empty response." });
+  }
+  return {
+    translatedText: parsed.data.translated_text.trim(),
+    sourceLanguageCode: parsed.data.source_language_code ?? (opts.sourceLanguageCode ?? "en-IN"),
     requestId: parsed.data.request_id ?? undefined,
   };
 }

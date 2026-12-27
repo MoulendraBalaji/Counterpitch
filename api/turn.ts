@@ -1,6 +1,6 @@
 import { withJsonHandler, sendJson } from "./_lib/http.js";
 import { TurnRequestSchema, type TurnResponse, TurnResponseSchema } from "../src/schemas/api.js";
-import { chatComplete, synthesizeSpeech } from "./_lib/sarvam.js";
+import { chatComplete, evaluateAnswerWithPrism, synthesizeSpeech } from "./_lib/sarvam.js";
 import { appendTurnAtomic, beginTurn, releaseTurn } from "./_lib/session.js";
 import {
   buildSystemPrompt,
@@ -74,6 +74,20 @@ export default withJsonHandler(
       const questionBeingAnswered =
         session.currentQuestion?.trim() || pickOpeningQuestion(body.scenario, body.difficulty);
 
+      // Run Sarvam Prism objective check before chatComplete so it steers the push-back.
+      // Fail gracefully to null if Prism is unavailable or rate-limited so scoring still works.
+      let prism: Awaited<ReturnType<typeof evaluateAnswerWithPrism>> | null = null;
+      try {
+        await spendGateOrThrow("prism", requestId);
+        prism = await evaluateAnswerWithPrism({
+          question: questionBeingAnswered,
+          answer: body.answer,
+          deadlineMs: Math.min(deadlineMs, Date.now() + 6_000),
+        });
+      } catch {
+        console.warn(`[turn] ${requestId} prism_unavailable`);
+      }
+
       // Build messages from server-side history only. Keep history inside the user prompt
       // as plain reference lines so prior assistant text never pulls the model away from JSON.
       const system = buildSystemPrompt({
@@ -86,6 +100,10 @@ export default withJsonHandler(
         body.answer,
         questionBeingAnswered,
         session.turns.slice(-6),
+        {
+          jobDescription: body.jobDescription,
+          prism,
+        },
       );
 
       const messages = [
@@ -129,7 +147,11 @@ export default withJsonHandler(
       }
 
       const fallbackFollowUp = pickAlternateQuestion(body.scenario, body.difficulty, questionBeingAnswered);
-      const { rebuttal, nextQuestion } = normalizeRebuttalAndNextQuestion(modelOut, fallbackFollowUp);
+      const normalized = normalizeRebuttalAndNextQuestion(modelOut, fallbackFollowUp);
+      const isRetry = body.retry === true;
+      // On retry, keep currentQuestion anchored so the learner can compare before & after on the same prompt.
+      const nextQuestion = isRetry ? questionBeingAnswered : normalized.nextQuestion;
+      const rebuttal = normalized.rebuttal;
       const score = clampScore(modelOut.score);
 
       // TTS: attempt within remaining overall turn deadline.
@@ -154,6 +176,8 @@ export default withJsonHandler(
         requestId,
         question: questionBeingAnswered,
         nextQuestion,
+        isRetry,
+        prism,
         transcript: body.answer,
         rebuttal,
         coaching: modelOut.coaching,

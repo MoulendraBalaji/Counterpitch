@@ -16,8 +16,15 @@ import {
   TugBar,
 } from "./ui";
 import { TopBar } from "./TopBar";
+import { QuestionCard } from "./QuestionCard";
+import { MicCheck } from "./MicCheck";
+import { RoundProgress } from "./RoundProgress";
+import { ScoreTrend } from "./ScoreTrend";
+import { RetryCompare } from "./RetryCompare";
+import { ReportActions } from "./ReportActions";
+import { ShortcutsHelp } from "./ShortcutsHelp";
 import { useTheme } from "../hooks/useTheme";
-import type { ScenarioKind, Score } from "../schemas/api";
+import type { ScenarioKind, Score, TurnResponse } from "../schemas/api";
 
 const SCENARIO_OPTIONS: ReadonlyArray<{ value: ScenarioKind; label: string }> = [
   { value: "interview", label: "Interview" },
@@ -33,6 +40,33 @@ const SAMPLE_SCORE: Score = {
   total: 16,
   note: "Strong structure; add one measurable outcome.",
 };
+
+const SAMPLE_BEFORE_SCORE: Score = {
+  clarity: 3,
+  evidence: 2,
+  empathy: 3,
+  brevity: 3,
+  total: 11,
+  note: "Good direction; add concrete metrics.",
+};
+
+const SAMPLE_ROUNDS: ReadonlyArray<{ id: number; response: TurnResponse }> = [
+  {
+    id: 1,
+    response: {
+      requestId: "preview-1",
+      question: "Walk me through a hard trade-off under a tight deadline.",
+      transcript: "I cut p99 latency by 40 percent with caching.",
+      rebuttal: "How did you verify cache staleness wouldn't hurt users?",
+      coaching: "Name the trade-off you rejected.",
+      score: SAMPLE_SCORE,
+      prism: { answered: true, answeredProb: 0.88, clarityScore: 4.1, directnessScore: 3.8 },
+      audioBase64: null,
+      audioMime: null,
+      audioWarning: null,
+    },
+  },
+];
 
 interface SectionProps {
   title: string;
@@ -214,6 +248,94 @@ export function ComponentPreview(): ReactElement {
                 description="Record or type your answer to get a direct rebuttal."
                 state={state}
               />
+            )}
+          />
+
+          <StateSection
+            title="QuestionCard"
+            description="Deep navy stage card with question number, orb, prompt, replay audio, and hint button."
+            render={(state) => (
+              <QuestionCard
+                question="Walk me through a hard trade-off under a tight deadline."
+                questionNumber={2}
+                source="follow-up"
+                startingRound={state === "loading"}
+                orbActive={false}
+                staticOrb
+                state={state}
+                audio={null}
+                audioWarning={state === "error" ? "Audio unavailable." : null}
+                onNewQuestion={() => {}}
+                onHint={() => {}}
+              />
+            )}
+          />
+
+          <StateSection
+            title="MicCheck"
+            description="Live microphone level meter with 'We can hear you' confirmation; skippable."
+            render={(state) => (
+              <MicCheck
+                level={state === "success" ? 0.68 : state === "error" ? 0 : 0.28}
+                recording={state === "hover"}
+                state={state}
+                error={state === "error" ? "Microphone permission denied." : null}
+                onToggle={() => {}}
+                onSkip={() => {}}
+              />
+            )}
+          />
+
+          <StateSection
+            title="RoundProgress"
+            description="5-question goal tracker that opens the session summary on completion."
+            render={(state) => (
+              <RoundProgress
+                completed={state === "success" ? 5 : state === "disabled" ? 0 : 3}
+                goal={5}
+                state={state}
+                onOpenSummary={() => {}}
+              />
+            )}
+          />
+
+          <StateSection
+            title="ScoreTrend"
+            description="Compact SVG sparkline of turn totals from existing session data."
+            render={(state) => (
+              <ScoreTrend totals={[10, 12, 11, 15, 16]} state={state} />
+            )}
+          />
+
+          <StateSection
+            title="RetryCompare"
+            description="Before/after score delta for answering the same question again."
+            render={(state) => (
+              <RetryCompare
+                question="Why should we move above the initial salary band?"
+                before={SAMPLE_BEFORE_SCORE}
+                after={SAMPLE_SCORE}
+                state={state}
+                onRetry={() => {}}
+              />
+            )}
+          />
+
+          <StateSection
+            title="ReportActions"
+            description="Copy or download the session recap as plain text with Toast feedback."
+            render={(state) => (
+              <ReportActions rounds={SAMPLE_ROUNDS} state={state} />
+            )}
+          />
+
+          <StateSection
+            title="ShortcutsHelp"
+            description="Keyboard shortcuts dialog (R to record, Ctrl+Enter to send, ignored while typing)."
+            render={(state) => (
+              <div className="preview-dialog-slot">
+                <ShortcutsHelp open inline state={state} />
+              </div>
             )}
           />
         </main>
