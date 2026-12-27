@@ -23,6 +23,7 @@
   border-radius: 50%;
   background: currentColor;
   pointer-events: none;
+  will-change: transform, opacity;
   animation: press-ripple 220ms var(--ease-out) forwards;
 }
 
@@ -328,9 +329,12 @@
 
 .mic-check-bar-fill {
   height: 100%;
-  width: calc(var(--mic-level, 0) * 100%);
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(var(--mic-level, 0));
   background: linear-gradient(90deg, var(--orb), var(--mint));
-  transition: width var(--motion-fast) var(--ease-out);
+  will-change: transform;
+  transition: transform var(--motion-fast) var(--ease-out);
 }
 
 .mic-check-row {
@@ -428,6 +432,7 @@
   height: 14px;
   margin-top: 10px;
   border-radius: 999px;
+  container-type: inline-size;
   background: color-mix(in srgb, var(--ink-soft) 10%, var(--surface-2));
 }
 
@@ -440,12 +445,13 @@
   border-radius: 50%;
   background: var(--coral);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--coral) 16%, transparent);
+  will-change: transform;
   animation: volley 1100ms var(--ease-out) infinite alternate;
 }
 
 @keyframes volley {
-  from { left: 6px; }
-  to { left: calc(100% - 22px); }
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(100cqw - 28px)); }
 }
 
 .turn-status {

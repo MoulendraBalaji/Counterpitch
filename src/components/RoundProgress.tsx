@@ -42,7 +42,7 @@ export function RoundProgress({
         aria-valuemax={safeGoal}
         aria-valuenow={clamped}
       >
-        <div className="round-progress-fill" style={{ width: `${String(pct)}%` }} />
+        <div className="round-progress-fill" style={{ transform: `scaleX(${String(pct / 100)})` }} />
       </div>
     </div>
   );

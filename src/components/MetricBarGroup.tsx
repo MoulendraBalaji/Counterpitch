@@ -33,7 +33,7 @@ export function MetricBarGroup({
               <span className="metric-bar-val">{formatted}/{String(max)}</span>
             </div>
             <div className="metric-bar-track" aria-hidden="true">
-              <div className="metric-bar-fill" style={{ width: `${String(pct)}%` }} />
+              <div className="metric-bar-fill" style={{ transform: `scaleX(${String(pct / 100)})` }} />
             </div>
           </div>
         );

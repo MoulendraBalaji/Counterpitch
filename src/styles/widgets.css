@@ -490,9 +490,10 @@ textarea.answer--compact {
     right: 0;
     bottom: 0;
     z-index: 40;
+    transform: translateZ(0);
     padding: 8px 14px calc(10px + env(safe-area-inset-bottom));
-    background: color-mix(in srgb, var(--surface) 94%, transparent);
-    backdrop-filter: blur(10px);
+    background: color-mix(in srgb, var(--surface) 95%, transparent);
+    backdrop-filter: blur(8px);
     border-top: 1px solid var(--line);
     box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.12);
     justify-content: space-between;
@@ -599,9 +600,12 @@ textarea.answer--compact {
 
 .round-progress-fill {
   height: 100%;
+  width: 100%;
   border-radius: 999px;
+  transform-origin: left center;
   background: var(--brand);
-  transition: width var(--motion-slow) var(--ease-out);
+  will-change: transform;
+  transition: transform var(--motion-slow) var(--ease-out);
 }
 
 .round-progress[data-state="success"] .round-progress-fill {
@@ -914,9 +918,12 @@ textarea.answer--compact {
 
 .rec-timer-fill {
   height: 100%;
+  width: 100%;
   border-radius: 999px;
+  transform-origin: left center;
   background: var(--orb);
-  transition: width 150ms linear, background-color var(--motion) var(--ease-out);
+  will-change: transform;
+  transition: transform 150ms linear, background-color var(--motion) var(--ease-out);
 }
 
 .rec-timer[data-urgent="true"] .rec-timer-fill {
@@ -1071,6 +1078,7 @@ textarea.answer--compact {
   stroke: var(--orb);
   stroke-width: 2;
   transform-origin: 110px 96px;
+  will-change: transform, opacity;
   animation: radar-pop var(--motion-slow) var(--ease-out) both;
 }
 
@@ -1133,9 +1141,12 @@ textarea.answer--compact {
 
 .metric-bar-fill {
   height: 100%;
+  width: 100%;
   border-radius: 999px;
+  transform-origin: left center;
   background: linear-gradient(90deg, var(--orb), var(--mint));
-  transition: width var(--motion-slow) var(--ease-out);
+  will-change: transform;
+  transition: transform var(--motion-slow) var(--ease-out);
 }
 
 .round-analytics {

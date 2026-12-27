@@ -37,7 +37,7 @@ export function RecordingTimerBar({
         aria-valuemax={Math.round(maxMs / 1000)}
         aria-valuenow={active ? Math.min(Math.round(maxMs / 1000), Math.floor(elapsedMs / 1000)) : 0}
       >
-        <div className="rec-timer-fill" style={{ width: `${String(pct)}%` }} />
+        <div className="rec-timer-fill" style={{ transform: `scaleX(${String(pct / 100)})` }} />
       </div>
     </div>
   );

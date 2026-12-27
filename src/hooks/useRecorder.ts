@@ -37,6 +37,8 @@ function createMeter(stream: MediaStream, onLevel: (level: number) => void): (()
     const samples = new Uint8Array(analyser.fftSize);
     let frame = 0;
     let smoothed = 0;
+    let lastCssUpdate = 0;
+    let lastCssValue = -1;
     let lastReactUpdate = 0;
 
     const sample = (): void => {
@@ -48,10 +50,16 @@ function createMeter(stream: MediaStream, onLevel: (level: number) => void): (()
       }
       const rms = Math.sqrt(sum / samples.length);
       smoothed = smoothed * 0.65 + Math.min(1, rms * 5) * 0.35;
-      document.documentElement.style.setProperty("--mic-level", smoothed.toFixed(3));
-      // Throttle React state updates; canvases/rings read --mic-level directly at frame rate.
-      if (performance.now() - lastReactUpdate > 90) {
-        lastReactUpdate = performance.now();
+      const now = performance.now();
+      // Throttle root CSS var writes (~30 fps, delta >= 0.008) to avoid 60 Hz full-document style recalc.
+      if (now - lastCssUpdate >= 33 && Math.abs(smoothed - lastCssValue) >= 0.008) {
+        lastCssUpdate = now;
+        lastCssValue = smoothed;
+        document.documentElement.style.setProperty("--mic-level", smoothed.toFixed(3));
+      }
+      // Throttle React state updates; canvases/rings read --mic-level directly.
+      if (now - lastReactUpdate > 90) {
+        lastReactUpdate = now;
         onLevel(smoothed);
       }
       frame = requestAnimationFrame(sample);
@@ -147,11 +155,16 @@ export function useRecorder(): UseRecorder {
       setRecording(true);
       document.documentElement.style.setProperty("--countdown", "1");
       let lastSecond = -1;
+      let lastCountdown = 1;
       timerRef.current = window.setInterval(() => {
         const elapsed = Date.now() - startedAtRef.current;
         const maxMs = opts?.maxMs;
         if (maxMs) {
-          document.documentElement.style.setProperty("--countdown", String(Math.max(0, 1 - elapsed / maxMs)));
+          const nextCountdown = Math.max(0, 1 - elapsed / maxMs);
+          if (Math.abs(nextCountdown - lastCountdown) >= 0.004) {
+            lastCountdown = nextCountdown;
+            document.documentElement.style.setProperty("--countdown", nextCountdown.toFixed(3));
+          }
         }
         const second = Math.floor(elapsed / 1000);
         if (second !== lastSecond) {

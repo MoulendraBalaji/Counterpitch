@@ -42,7 +42,7 @@ export function ScoreMeter({
         </span>
       </div>
       <div className="meter-track">
-        <div className="meter-fill" style={{ width: `${String(pct)}%` }} />
+        <div className="meter-fill" style={{ transform: `scaleX(${String(pct / 100)})` }} />
       </div>
       {note ? <p className={`ui-note${effective === "error" ? " ui-note--error" : ""}`}>{note}</p> : null}
     </div>
