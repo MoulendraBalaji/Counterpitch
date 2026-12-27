@@ -54,7 +54,7 @@ export async function rateLimitOrThrow(opts: {
   return result;
 }
 
-export type SarvamBucket = "stt" | "tts" | "chat" | "prism" | "translate";
+export type SarvamBucket = "stt" | "tts" | "chat" | "prism" | "translate" | "dictate" | "docai";
 
 function bucketMax(bucket: SarvamBucket): number {
   const env = getEnv();
@@ -64,6 +64,8 @@ function bucketMax(bucket: SarvamBucket): number {
     case "chat": return env.SARVAM_BUCKET_CHAT_MAX;
     case "prism": return env.SARVAM_BUCKET_PRISM_MAX;
     case "translate": return env.SARVAM_BUCKET_TRANSLATE_MAX;
+    case "dictate": return env.SARVAM_BUCKET_DICTATE_MAX;
+    case "docai": return env.SARVAM_BUCKET_DOCAI_MAX;
   }
 }
 

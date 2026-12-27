@@ -8,6 +8,7 @@
     "api/start.ts": { "maxDuration": 30 },
     "api/turn.ts": { "maxDuration": 30 },
     "api/hint.ts": { "maxDuration": 30 },
+    "api/document.ts": { "maxDuration": 30 },
     "api/transcribe.ts": { "maxDuration": 30 },
     "api/*.ts": { "maxDuration": 15 }
   },

@@ -1,7 +1,28 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
-import type { Difficulty, HintResponse, LanguageCode, ScenarioKind, TurnResponse, TurnStage } from "./schemas/api";
+import {
+  BULBUL_SPEAKERS,
+  type BulbulSpeaker,
+  type Difficulty,
+  type HintResponse,
+  type LanguageCode,
+  type ScenarioKind,
+  type SttMode,
+  type TurnResponse,
+  type TurnStage,
+} from "./schemas/api";
 import { LANGUAGES } from "./schemas/languages";
-import { ApiClientError, bootstrapSession, fetchHint, resetSession, sendAudio, sendTurn, startRound } from "./services/api";
+import {
+  ApiClientError,
+  bootstrapSession,
+  fetchHealth,
+  fetchHint,
+  parseDocumentPdf,
+  resetSession,
+  sendAudio,
+  sendTurn,
+  startRound,
+  type SarvamHealthInfo,
+} from "./services/api";
 import { useTheme } from "./hooks/useTheme";
 import { useRecorder } from "./hooks/useRecorder";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
@@ -52,8 +73,28 @@ const SCENARIOS: ReadonlyArray<{ value: ScenarioKind; label: string }> = [
 
 const DIFFICULTIES: ReadonlyArray<Difficulty> = ["warm", "standard", "hard"];
 const DIFF_LABEL: Record<Difficulty, string> = { warm: "Warm", standard: "Standard", hard: "Hard" };
+const PACE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0.9, label: "0.9×" },
+  { value: 1.0, label: "1.0×" },
+  { value: 1.1, label: "1.1×" },
+];
+const MAX_PDF_BYTES = 3_145_728;
 const RECORD_LIMIT_MS = 28_000;
 const GUIDED_KEY = "cp-guided-done";
+
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function formatSpeakerLabel(name: BulbulSpeaker): string {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
 
 type Phase = "guided" | "entry" | "practice";
 type FeedbackTab = "reply" | "scores" | "compare";
@@ -94,6 +135,7 @@ export function App(): ReactElement {
   const recorder = useRecorder();
   const online = useOnlineStatus();
   const answerRef = useRef<HTMLTextAreaElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const roundIdRef = useRef(1);
   const startSeqRef = useRef(0);
   const questionAudioKeyRef = useRef(1);
@@ -113,6 +155,11 @@ export function App(): ReactElement {
   const [questionSource, setQuestionSource] = useState<"opening" | "follow-up">("opening");
   const [startingRound, setStartingRound] = useState(false);
   const [jobDescription, setJobDescription] = useState("");
+  const [sttMode, setSttMode] = useState<SttMode>("transcribe");
+  const [speaker, setSpeaker] = useState<BulbulSpeaker>("shubh");
+  const [pace, setPace] = useState<number>(1.0);
+  const [importingPdf, setImportingPdf] = useState(false);
+  const [sarvamHealth, setSarvamHealth] = useState<SarvamHealthInfo | null>(null);
   const [retryMode, setRetryMode] = useState(false);
   const [hintLoading, setHintLoading] = useState(false);
   const [translatedHint, setTranslatedHint] = useState<HintResponse | null>(null);
@@ -162,6 +209,15 @@ export function App(): ReactElement {
     });
   }, []);
 
+  useEffect(() => {
+    if (!settingsOpen || sarvamHealth) return;
+    let active = true;
+    void fetchHealth().then((info) => {
+      if (active && info) setSarvamHealth(info);
+    });
+    return () => { active = false; };
+  }, [settingsOpen, sarvamHealth]);
+
   const loadOpeningQuestion = useCallback(async (opts: {
     scenario: ScenarioKind;
     difficulty: Difficulty;
@@ -180,6 +236,8 @@ export function App(): ReactElement {
       const started = await startRound({
         ...opts,
         jobDescription: jd.length > 0 ? jd : undefined,
+        speaker,
+        pace,
       });
       if (seq !== startSeqRef.current) return;
       setCurrentQuestion(started.question);
@@ -205,7 +263,7 @@ export function App(): ReactElement {
     } finally {
       if (seq === startSeqRef.current) setStartingRound(false);
     }
-  }, [online, jobDescription]);
+  }, [online, jobDescription, speaker, pace]);
 
   const handleRequestHint = useCallback(async (): Promise<void> => {
     if (hintLoading || !online) return;
@@ -217,6 +275,8 @@ export function App(): ReactElement {
         difficulty: currentDifficulty,
         languageCode,
         question: currentQuestion ?? undefined,
+        speaker,
+        pace,
       });
       setTranslatedHint(tip);
       setNotice(tip.audioWarning
@@ -231,7 +291,7 @@ export function App(): ReactElement {
     } finally {
       setHintLoading(false);
     }
-  }, [hintLoading, online, scenario, currentDifficulty, languageCode, currentQuestion]);
+  }, [hintLoading, online, scenario, currentDifficulty, languageCode, currentQuestion, speaker, pace]);
 
   // Always land at the top when switching between guided, entry, and practice phases.
   useEffect(() => {
@@ -262,6 +322,7 @@ export function App(): ReactElement {
         languageCode,
         mimeType: clip.mimeType,
         audioBase64: clip.audioBase64,
+        sttMode,
       });
       setAnswer(transcript.transcript);
       setStatus("Got it. Review your answer, then spar.");
@@ -294,6 +355,45 @@ export function App(): ReactElement {
     });
   }
 
+  async function handlePdfImport(file: File | null): Promise<void> {
+    if (!file || importingPdf || !online) return;
+    if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setNotice({ message: "Please select a PDF file.", state: "error" });
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_PDF_BYTES) {
+      setNotice({ message: "PDF must be smaller than 3 MB.", state: "error" });
+      return;
+    }
+    setImportingPdf(true);
+    setError(null);
+    try {
+      const pdfBase64 = arrayBufferToBase64(await file.arrayBuffer());
+      let result = await parseDocumentPdf({ languageCode, pdfBase64 });
+      let attempts = 0;
+      while (result.status === "processing" && attempts < 3) {
+        attempts += 1;
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        result = await parseDocumentPdf({ languageCode, jobId: result.jobId });
+      }
+      if (result.status !== "completed" || !result.text.trim()) {
+        setNotice({ message: "PDF is still processing. Try again in a moment.", state: "default" });
+        return;
+      }
+      setJobDescription(result.text.trim().slice(0, 2000));
+      setNotice({ message: "PDF parsed with Document AI.", state: "success" });
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setNotice({ message: err.message, state: "error" });
+      } else {
+        setNotice({ message: "Could not import PDF right now.", state: "error" });
+      }
+    } finally {
+      setImportingPdf(false);
+      if (pdfInputRef.current) pdfInputRef.current.value = "";
+    }
+  }
+
   async function submitAnswer(): Promise<void> {
     if (!answer.trim() || busy || !online) return;
     setError(null);
@@ -311,6 +411,8 @@ export function App(): ReactElement {
           languageCode,
           jobDescription: jd.length > 0 ? jd : undefined,
           retry: retryMode || undefined,
+          speaker,
+          pace,
         },
         {
           onStreaming: () => { setStreaming(true); },
@@ -577,19 +679,121 @@ export function App(): ReactElement {
                     <div className="round-settings-item">
                       <LanguagePicker value={languageCode} onChange={setLanguageCode} disabled={busy || !online || recorder.recording} />
                     </div>
+                    <div className="round-settings-item">
+                      <span className="field-label" id="stt-engine-label">Speech engine</span>
+                      <div className="sarvam-pill-group" role="group" aria-labelledby="stt-engine-label">
+                        <button
+                          type="button"
+                          className="sarvam-pill-btn"
+                          aria-pressed={sttMode === "transcribe"}
+                          disabled={busy || !online || recorder.recording}
+                          onClick={() => { setSttMode("transcribe"); }}
+                        >
+                          Saaras
+                        </button>
+                        <button
+                          type="button"
+                          className="sarvam-pill-btn"
+                          aria-pressed={sttMode === "dictate"}
+                          disabled={busy || !online || recorder.recording}
+                          onClick={() => { setSttMode("dictate"); }}
+                        >
+                          Dictate
+                        </button>
+                      </div>
+                    </div>
+                    <div className="round-settings-item round-settings-item--wide">
+                      <div className="sarvam-voice-grid">
+                        <div>
+                          <label className="field-label" htmlFor="bulbul-speaker">Voice (Content Studio · Bulbul)</label>
+                          <select
+                            id="bulbul-speaker"
+                            className="sarvam-select"
+                            value={speaker}
+                            disabled={busy || !online}
+                            onChange={(ev) => { setSpeaker(ev.target.value as BulbulSpeaker); }}
+                          >
+                            {BULBUL_SPEAKERS.map((name) => (
+                              <option key={name} value={name}>{formatSpeakerLabel(name)}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <span className="field-label" id="bulbul-pace-label">Pace</span>
+                          <div className="sarvam-pill-group" role="group" aria-labelledby="bulbul-pace-label">
+                            {PACE_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                className="sarvam-pill-btn"
+                                aria-pressed={pace === opt.value}
+                                disabled={busy || !online}
+                                onClick={() => { setPace(opt.value); }}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                     <div className="round-settings-item" style={{ gridColumn: "1 / -1" }}>
-                      <label className="field-label" htmlFor="job-description" style={{ marginBottom: 4 }}>
-                        Optional job description (tailors questions)
-                      </label>
+                      <div className="round-settings-label-row">
+                        <label className="field-label" htmlFor="job-description" style={{ marginBottom: 0 }}>
+                          Optional job description (tailors questions)
+                        </label>
+                        <div>
+                          <input
+                            ref={pdfInputRef}
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            className="sr-only"
+                            aria-label="Upload PDF job description"
+                            onChange={(ev) => { void handlePdfImport(ev.target.files?.[0] ?? null); }}
+                          />
+                          <Button
+                            variant="ghost"
+                            label={importingPdf ? "Parsing PDF…" : "Import PDF (Document AI)"}
+                            disabled={busy || !online || importingPdf}
+                            onClick={() => { pdfInputRef.current?.click(); }}
+                          />
+                        </div>
+                      </div>
                       <textarea
                         id="job-description"
                         className="jd-textarea"
                         value={jobDescription}
                         maxLength={2000}
-                        placeholder="Paste a role summary or key requirements to tailor your questions…"
+                        placeholder="Paste a role summary or import a PDF to tailor your questions…"
                         disabled={busy || !online}
                         onChange={(ev) => { setJobDescription(ev.target.value); }}
                       />
+                    </div>
+                    <div className="round-settings-item" style={{ gridColumn: "1 / -1" }}>
+                      <span className="field-label">Sarvam AI stack</span>
+                      <div className="sarvam-stack-row" role="list" aria-label="Integrated Sarvam AI products">
+                        {[
+                          { name: "105B", active: true },
+                          { name: "Token Factory", active: sarvamHealth?.tokenFactory ?? true },
+                          { name: "Prism", active: sarvamHealth?.prism ?? true },
+                          { name: "Saaras", active: true },
+                          { name: "Dictate", active: sarvamHealth?.dictate ?? true },
+                          { name: "Bulbul", active: true },
+                          { name: "Translate", active: sarvamHealth?.translate ?? true },
+                          { name: "Document AI", active: sarvamHealth?.documentAi ?? true },
+                          { name: "Content Studio", active: sarvamHealth?.contentStudio ?? true },
+                          { name: sarvamHealth?.voiceAgentsConfigured ? "Voice Agents" : "Voice Agents (optional)", active: Boolean(sarvamHealth?.voiceAgentsConfigured) },
+                        ].map((item) => (
+                          <span
+                            key={item.name}
+                            role="listitem"
+                            className="sarvam-stack-chip"
+                            data-active={item.active ? "true" : "false"}
+                          >
+                            {item.name}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 ) : null}

@@ -2,8 +2,9 @@ import { z } from "zod";
 import { withJsonHandler, sendJson } from "./_lib/http.js";
 import { getEnv } from "./_lib/env.js";
 import { AppError } from "./_lib/errors.js";
-import { transcribeAudio } from "./_lib/sarvam.js";
-import { LanguageCodeSchema } from "../src/schemas/api.js";
+import { dictateAudio, transcribeAudio } from "./_lib/sarvam.js";
+import { spendGateOrThrow } from "./_lib/limits.js";
+import { LanguageCodeSchema, SttModeSchema } from "../src/schemas/api.js";
 
 // Single source of truth aligned with Vercel's 4.5 MB request body limit.
 const DEFAULT_MAX_AUDIO_BYTES = 3_145_728; // 3 MiB
@@ -65,6 +66,7 @@ const TranscribeAudioSchema = z.object({
     .string()
     .min(32, "Audio is empty.")
     .max(MAX_BASE64_CHARS, "Audio clip is too long."),
+  sttMode: SttModeSchema.optional().default("transcribe"),
 });
 
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -96,18 +98,46 @@ export default withJsonHandler(
       throw new AppError({ code: "bad_request", status: 400, message: "Audio file signature does not match format." });
     }
 
-    const result = await transcribeAudio({
-      audio,
-      mimeType: normalized.mime,
-      fileName: `clip.${normalized.ext}`,
-      languageCode: body.languageCode,
-      deadlineMs: Date.now() + 26_000,
-    });
+    const deadlineMs = Date.now() + 26_000;
+    let result;
+    let usedMode: "transcribe" | "dictate" = body.sttMode;
+
+    if (body.sttMode === "dictate") {
+      try {
+        await spendGateOrThrow("dictate", requestId);
+        result = await dictateAudio({
+          audio,
+          mimeType: normalized.mime,
+          fileName: `clip.${normalized.ext}`,
+          languageCode: body.languageCode,
+          deadlineMs,
+        });
+      } catch {
+        console.warn(`[transcribe] ${requestId} dictate_fallback_to_saaras`);
+        usedMode = "transcribe";
+        result = await transcribeAudio({
+          audio,
+          mimeType: normalized.mime,
+          fileName: `clip.${normalized.ext}`,
+          languageCode: body.languageCode,
+          deadlineMs,
+        });
+      }
+    } else {
+      result = await transcribeAudio({
+        audio,
+        mimeType: normalized.mime,
+        fileName: `clip.${normalized.ext}`,
+        languageCode: body.languageCode,
+        deadlineMs,
+      });
+    }
 
     sendJson(res, 200, {
       requestId,
       transcript: result.transcript,
       languageCode: result.languageCode,
+      mode: usedMode,
     }, requestId);
   },
 );

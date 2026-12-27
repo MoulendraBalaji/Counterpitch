@@ -1,4 +1,5 @@
 import {
+  DocumentResponseSchema,
   ErrorResponseSchema,
   HintResponseSchema,
   ResetResponseSchema,
@@ -6,11 +7,13 @@ import {
   TurnResponseSchema,
   TurnStageSchema,
   TranscribeResponseSchema,
+  type DocumentResponse,
   type ErrorResponse,
   type HintRequest,
   type HintResponse,
   type StartRoundRequest,
   type StartRoundResponse,
+  type SttMode,
   type TurnRequest,
   type TurnResponse,
   type TurnStage,
@@ -258,8 +261,81 @@ export async function sendAudio(input: {
   languageCode: string;
   mimeType: string;
   audioBase64: string;
+  sttMode?: SttMode;
 }): Promise<TranscribeResponse> {
   return postJson<TranscribeResponse>("/api/transcribe", input, TranscribeResponseSchema);
+}
+
+export async function parseDocumentPdf(input: {
+  languageCode: string;
+  pdfBase64?: string;
+  jobId?: string;
+}): Promise<DocumentResponse> {
+  return postJson<DocumentResponse>("/api/document", input, DocumentResponseSchema);
+}
+
+export interface SarvamHealthInfo {
+  chatModel: string;
+  chatEndpoint: string;
+  sttModel: string;
+  ttsModel: string;
+  tokenFactory: boolean;
+  prism: boolean;
+  dictate: boolean;
+  translate: boolean;
+  documentAi: boolean;
+  contentStudio: boolean;
+  voiceAgentsConfigured: boolean;
+}
+
+export async function fetchHealth(): Promise<SarvamHealthInfo | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => { controller.abort(); }, 8_000);
+  try {
+    const res = await fetch("/api/health", {
+      method: "GET",
+      credentials: "same-origin",
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data: unknown = await res.json().catch(() => null);
+    if (typeof data !== "object" || data === null || !("sarvam" in data)) return null;
+    const sarvam = (data as { sarvam?: unknown }).sarvam;
+    if (typeof sarvam !== "object" || sarvam === null) return null;
+    const s = sarvam as Record<string, unknown>;
+    if (
+      typeof s.chatModel !== "string" ||
+      typeof s.chatEndpoint !== "string" ||
+      typeof s.sttModel !== "string" ||
+      typeof s.ttsModel !== "string" ||
+      typeof s.tokenFactory !== "boolean" ||
+      typeof s.prism !== "boolean" ||
+      typeof s.dictate !== "boolean" ||
+      typeof s.translate !== "boolean" ||
+      typeof s.documentAi !== "boolean" ||
+      typeof s.contentStudio !== "boolean" ||
+      typeof s.voiceAgentsConfigured !== "boolean"
+    ) {
+      return null;
+    }
+    return {
+      chatModel: s.chatModel,
+      chatEndpoint: s.chatEndpoint,
+      sttModel: s.sttModel,
+      ttsModel: s.ttsModel,
+      tokenFactory: s.tokenFactory,
+      prism: s.prism,
+      dictate: s.dictate,
+      translate: s.translate,
+      documentAi: s.documentAi,
+      contentStudio: s.contentStudio,
+      voiceAgentsConfigured: s.voiceAgentsConfigured,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function resetSession(): Promise<void> {

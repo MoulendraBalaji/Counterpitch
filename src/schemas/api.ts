@@ -6,6 +6,16 @@ export type ScenarioKind = z.infer<typeof ScenarioKindSchema>;
 export const DifficultySchema = z.enum(["warm", "standard", "hard"]);
 export type Difficulty = z.infer<typeof DifficultySchema>;
 
+export const SttModeSchema = z.enum(["transcribe", "dictate"]);
+export type SttMode = z.infer<typeof SttModeSchema>;
+
+/** Verified lowercase Bulbul v3 speaker names (Content Studio voice selector). */
+export const BULBUL_SPEAKERS = ["shubh", "rahul", "priya", "neha", "kavya", "aditya", "rohan", "simran"] as const;
+export const BulbulSpeakerSchema = z.enum(BULBUL_SPEAKERS);
+export type BulbulSpeaker = z.infer<typeof BulbulSpeakerSchema>;
+
+export const TtsPaceSchema = z.number().min(0.85).max(1.15);
+
 export const LanguageCodeSchema = z.enum([
   "en-IN",
   "hi-IN",
@@ -49,6 +59,8 @@ export const StartRoundRequestSchema = z.object({
   mode: z.enum(["pick", "generate"]).optional(),
   persona: PersonaSchema.optional(),
   jobDescription: JobDescriptionSchema.optional(),
+  speaker: BulbulSpeakerSchema.optional(),
+  pace: TtsPaceSchema.optional(),
 });
 export type StartRoundRequest = z.infer<typeof StartRoundRequestSchema>;
 
@@ -70,6 +82,8 @@ export const HintRequestSchema = z.object({
   difficulty: DifficultySchema.default("standard"),
   languageCode: LanguageCodeSchema.default("en-IN"),
   question: z.string().trim().max(500).optional(),
+  speaker: BulbulSpeakerSchema.optional(),
+  pace: TtsPaceSchema.optional(),
 });
 export type HintRequest = z.infer<typeof HintRequestSchema>;
 
@@ -100,6 +114,9 @@ export const TurnRequestSchema = z.object({
   jobDescription: JobDescriptionSchema.optional(),
   /** When true, evaluate against the same currentQuestion and do not advance it. */
   retry: z.boolean().optional(),
+  /** Optional Content Studio / Bulbul voice controls. */
+  speaker: BulbulSpeakerSchema.optional(),
+  pace: TtsPaceSchema.optional(),
 });
 export type TurnRequest = z.infer<typeof TurnRequestSchema>;
 
@@ -136,8 +153,17 @@ export const TranscribeResponseSchema = z.object({
   requestId: z.string(),
   transcript: z.string().max(4000),
   languageCode: z.string().max(12),
+  mode: SttModeSchema.optional(),
 });
 export type TranscribeResponse = z.infer<typeof TranscribeResponseSchema>;
+
+export const DocumentResponseSchema = z.object({
+  requestId: z.string(),
+  jobId: z.string(),
+  status: z.enum(["completed", "processing"]),
+  text: z.string().max(4000),
+});
+export type DocumentResponse = z.infer<typeof DocumentResponseSchema>;
 
 export const ResetResponseSchema = z.object({
   requestId: z.string(),

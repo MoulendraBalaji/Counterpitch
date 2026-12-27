@@ -29,13 +29,18 @@ Reading interview advice doesn't prepare you for someone pushing back in real ti
 
 All Sarvam calls go through **one server-side client** ([`api/_lib/sarvam.ts`](api/_lib/sarvam.ts)) authenticated with the `api-subscription-key` header. The key never enters the browser bundle (`VITE_` prefix forbidden).
 
-| Capability                    | Sarvam Endpoint             | Model                       | Key Details                                                                                                                                                                                                                              |
-| ----------------------------- | --------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Speech-to-Text (STT)**      | `POST /speech-to-text`      | `saaras:v4`                 | Multipart upload, `mode=transcribe`, magic-byte signature validation (WAV/WebM/OGG/FLAC/MP3/MP4/AAC), clips up to 28 s / 3 MiB                                                                                                          |
-| **Objective Check (Prism)**   | `POST /v2/systemone`        | `sarvam-prism`              | `noul` (`answered`) + 6-level `score` (`clarity`, `directness`) evaluation steering push-back via `<prism_check>`. Fails gracefully to `null` if unavailable so scoring never breaks                                                     |
-| **Sparring & Scoring (Chat)** | `POST /v1/chat/completions` | `sarvam-105b-conversations` | Low-latency dialogue model (`reasoning_effort: null` also sent). Language-enforced prompt with code-mixing support, JSON-safe history, single retry on invalid JSON, `<user_answer>` / `<job_description>` escaping, server-clamped scores |
-| **Hint Translation**          | `POST /translate`           | `mayura:v1`                 | Translates coaching tips into all 11 Indian languages (`od-IN`, `pa-IN`, `gu-IN`, etc.) with `modern-colloquial` mode (skips network for `en-IN`)                                                                                       |
-| **Spoken Audio (TTS)**        | `POST /text-to-speech`      | `bulbul:v3`                 | Speaker `shubh` (or `shubh_enhi_ads` for `v4`), `output_audio_codec=mp3`, **sentence-boundary trimming at 2,500 chars** (REST doc limit — never cuts mid-sentence), graceful `audioWarning` fallback                                     |
+| Capability | Sarvam Endpoint | Model | Key Details |
+| --- | --- | --- | --- |
+| **Sarvam 105B (Chat & Scoring)** | `POST /v2/chat/completions` | `sarvam-105b-conversations` | Low-latency dialogue model (`reasoning_effort: null` also sent). Language-enforced prompt with code-mixing support, JSON-safe history, single retry on invalid JSON, `<user_answer>` / `<job_description>` escaping, server-clamped scores |
+| **Token Factory** | `POST /v2/chat/completions` & `POST /v2/systemone` | `sarvam-105b-conversations` / `sarvam-prism` | Unified `https://api.sarvam.ai/v2` inference layer powering both sparring turns and Prism checks (live-verified `200 OK`) |
+| **Sarvam Prism** | `POST /v2/systemone` | `sarvam-prism` | `noul` (`answered`) + 6-level `score` (`clarity`, `directness`) evaluation steering push-back via `<prism_check>`. Fails gracefully to `null` if unavailable so scoring never breaks |
+| **Saaras (Speech-to-Text)** | `POST /speech-to-text` | `saaras:v4` | Multipart upload, `mode=transcribe`, magic-byte signature validation (WAV/WebM/OGG/FLAC/MP3/MP4/AAC), clips up to 28 s / 3 MiB |
+| **Dictate (Clean Speech)** | `POST /v2/dictate` | Dictate v2 | Optional speech engine toggle inside **Round settings** for filler-free dictation on clips ≤ 30 s, with automatic graceful fallback to Saaras |
+| **Bulbul (Spoken Audio TTS)** | `POST /text-to-speech` | `bulbul:v3` | `output_audio_codec=mp3`, **sentence-boundary trimming at 2,500 chars** (REST doc limit — never cuts mid-sentence), graceful `audioWarning` fallback |
+| **Content Studio (Voice Controls)** | `POST /text-to-speech` | `bulbul:v3` | Voice & pace studio controls inside **Round settings** (8 verified lowercase speakers: `shubh`, `rahul`, `priya`, `neha`, `kavya`, `aditya`, `rohan`, `simran`; pace `0.9×`–`1.1×`) |
+| **Mayura / Sarvam Translate** | `POST /translate` | `mayura:v1` | Translates coaching tips into all 11 Indian languages (`od-IN`, `pa-IN`, `gu-IN`, etc.) with `modern-colloquial` mode (skips network for `en-IN`) |
+| **Document AI** | `POST /doc-ai/v1/job/parse` | Document AI v1 | **`Import PDF (Document AI)`** inside **Round settings** (`%PDF-` signature check, max 3 MiB, async job status/result polling) to tailor questions from a PDF job description |
+| **Voice Agents** | `apps.sarvam.ai` *(optional)* | Config-gated | Honestly reported in `/api/health` (`voiceAgentsConfigured`) and **Round settings**; activates only when `SARVAM_ORG_ID`, `SARVAM_WORKSPACE_ID`, and `SARVAM_AGENT_APP_ID` are set |
 
 ### Supported Indian Languages (11)
 
@@ -45,7 +50,7 @@ All Sarvam calls go through **one server-side client** ([`api/_lib/sarvam.ts`](a
 
 - **Overall deadlines:** `maxDuration` set in `vercel.json` (`30 s` on `start`, `turn`, `hint`, `transcribe`; `15 s` on other routes) with shared `deadlineMs` inside `turn.ts`.
 - **Retries:** at most 2 retries with exponential backoff + jitter on `429` and `503` (honors `Retry-After`). **Zero retries** on `402`.
-- **Circuit breaker:** per-API (`stt`, `tts`, `chat`, `prism`, `translate`) opens after 4 failures for 30 s with half-open recovery. HTTP `429` does **not** trip the circuit breaker.
+- **Circuit breaker:** per-API (`stt`, `dictate`, `tts`, `chat`, `prism`, `translate`, `docai`) opens after 4 failures for 30 s with half-open recovery. HTTP `429` does **not** trip the circuit breaker.
 - **Namespaced rate limits & spend guards (Supabase Postgres):** keys namespaced by route & window (`rl:turn:ip:...`, `rl:stt:session:...`, `rl:hint:...`), shared-NAT-friendly per-IP caps with strict per-session limits, Zod validation **before** charging daily cap/buckets, `KILL_SWITCH=1`, and atomic per-session `cp_begin_turn` / `cp_append_turn_atomic` locks with required `Idempotency-Key` on `/api/turn`.
 - **Scheduled cleanup:** hourly `pg_cron` job (`cp_cleanup_expired_hourly`) purges expired sessions, rate-limit rows, and idempotency records.
 - **Mock mode:** `SARVAM_MOCK=1` provides deterministic responses for unit tests and offline local dev without spending credits.
@@ -85,7 +90,8 @@ Counterpitch/
 │   ├── state.ts                  # GET  /api/state (persisted turn count, scores, currentQuestion)
 │   ├── reset.ts                  # POST /api/reset (deletes DB session & clears cookie)
 │   ├── hint.ts                   # POST /api/hint (Sarvam Translate mayura:v1 + Bulbul TTS)
-│   ├── transcribe.ts             # POST /api/transcribe (magic-byte check + MIME norm + Sarvam STT)
+│   ├── document.ts               # POST /api/document (Document AI async PDF parse + %PDF- check)
+│   ├── transcribe.ts             # POST /api/transcribe (Saaras STT + optional Dictate w/ fallback)
 │   ├── turn.ts                   # POST /api/turn (Prism + chat + JSON retry + TTS + atomic save)
 │   └── _lib/
 │       ├── crypto.ts             # HMAC-SHA256 signing & timing-safe compare
@@ -207,6 +213,7 @@ vercel dev             # optional: run /api serverless routes locally
 | `SESSION_SECRET`              | Yes (live) | Unique HMAC signing secret (`>= 16` chars)                |
 | `APP_ORIGIN`                  | Yes        | Allowed origin(s), e.g. `https://counterpitch.vercel.app` |
 | `SARVAM_CHAT_MODEL`           | No         | Default: `sarvam-105b-conversations`                      |
+| `SARVAM_CHAT_ENDPOINT`        | No         | Default: `/v2/chat/completions` (Token Factory)           |
 | `SARVAM_STT_MODEL`            | No         | Default: `saaras:v4`                                      |
 | `SARVAM_TTS_MODEL`            | No         | Default: `bulbul:v3`                                      |
 | `SARVAM_MOCK`                 | No         | Set `1` for local/test mock mode without spending credits |
@@ -214,8 +221,13 @@ vercel dev             # optional: run /api serverless routes locally
 | `RATE_LIMIT_SESSION_MAX`      | No         | Strict per-session limit (default: `30`)                  |
 | `SARVAM_BUCKET_PRISM_MAX`     | No         | Per-window Prism cap (default: `20`)                      |
 | `SARVAM_BUCKET_TRANSLATE_MAX` | No         | Per-window Translate cap (default: `20`)                  |
+| `SARVAM_BUCKET_DICTATE_MAX`   | No         | Per-window Dictate cap (default: `20`)                    |
+| `SARVAM_BUCKET_DOCAI_MAX`     | No         | Per-window Document AI cap (default: `10`)                |
 | `DAILY_GLOBAL_CAP`            | No         | Global daily paid-call cap (default: `500`)               |
 | `KILL_SWITCH`                 | No         | Set `1` to pause all paid Sarvam calls immediately        |
+| `SARVAM_ORG_ID`               | Optional   | Enables Voice Agents status when all 3 agent IDs are set  |
+| `SARVAM_WORKSPACE_ID`         | Optional   | Enables Voice Agents status when all 3 agent IDs are set  |
+| `SARVAM_AGENT_APP_ID`         | Optional   | Enables Voice Agents status when all 3 agent IDs are set  |
 
 Apply migrations in order from [`supabase/migrations/`](supabase/migrations/).
 

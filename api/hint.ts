@@ -41,6 +41,8 @@ export default withJsonHandler(
       const tts = await synthesizeSpeech({
         text: tip,
         languageCode: body.languageCode,
+        speaker: body.speaker,
+        pace: body.pace,
         deadlineMs,
       });
       audioBase64 = tts.audioBase64;

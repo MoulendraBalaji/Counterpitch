@@ -31,7 +31,7 @@ export interface SarvamTranslateResult {
   requestId?: string;
 }
 
-type SarvamApi = "stt" | "tts" | "chat" | "prism" | "translate";
+type SarvamApi = "stt" | "tts" | "chat" | "prism" | "translate" | "dictate" | "docai";
 
 interface CircuitState {
   failures: number;
@@ -47,6 +47,8 @@ const circuits: Record<SarvamApi, CircuitState> = {
   chat: { failures: 0, openedAt: null },
   prism: { failures: 0, openedAt: null },
   translate: { failures: 0, openedAt: null },
+  dictate: { failures: 0, openedAt: null },
+  docai: { failures: 0, openedAt: null },
 };
 
 export function resetCircuitsForTests(): void {
@@ -402,6 +404,8 @@ const TtsSarvamResponseSchema = z.object({
 export async function synthesizeSpeech(opts: {
   text: string;
   languageCode: string;
+  speaker?: string;
+  pace?: number;
   deadlineMs?: number;
 }): Promise<SarvamTtsResult> {
   if (isMockMode()) {
@@ -411,7 +415,11 @@ export async function synthesizeSpeech(opts: {
   const env = getEnv();
   const apiKey = getApiKey();
   // Default speakers per Sarvam TTS docs: bulbul:v4-flash -> shubh_enhi_ads, bulbul:v3 -> shubh.
-  const speaker = env.SARVAM_TTS_MODEL.includes("v4") ? "shubh_enhi_ads" : "shubh";
+  const defaultSpeaker = env.SARVAM_TTS_MODEL.includes("v4") ? "shubh_enhi_ads" : "shubh";
+  const speaker = opts.speaker ? opts.speaker.toLowerCase() : defaultSpeaker;
+  const pace = typeof opts.pace === "number" && Number.isFinite(opts.pace)
+    ? Math.max(0.85, Math.min(1.15, opts.pace))
+    : 1.0;
 
   // Docs: language_code (required), text (max 2,500 chars for REST), model, speaker, output_audio_codec.
   // MP3 keeps the base64 response small enough for serverless response limits.
@@ -420,7 +428,7 @@ export async function synthesizeSpeech(opts: {
     language_code: opts.languageCode,
     speaker,
     model: env.SARVAM_TTS_MODEL,
-    pace: 1.0,
+    pace,
     speech_sample_rate: 22050,
     enable_preprocessing: true,
     output_audio_codec: "mp3",
@@ -590,4 +598,156 @@ export async function translateText(opts: {
     sourceLanguageCode: parsed.data.source_language_code ?? (opts.sourceLanguageCode ?? "en-IN"),
     requestId: parsed.data.request_id ?? undefined,
   };
+}
+
+const DictateResponseSchema = z.object({
+  text: z.string().optional(),
+  transcript: z.string().optional(),
+  language_code: z.string().nullable().optional(),
+  request_id: z.string().nullable().optional(),
+});
+
+/**
+ * Clean speech-to-text removing fillers/false starts via Sarvam Dictate (POST /v2/dictate, clips <= 30s).
+ */
+export async function dictateAudio(opts: {
+  audio: Buffer;
+  mimeType: string;
+  fileName: string;
+  languageCode: string;
+  deadlineMs?: number;
+}): Promise<SarvamTranscribeResult> {
+  if (isMockMode()) {
+    return {
+      transcript: "I led the migration and cut downtime by 30 percent.",
+      languageCode: opts.languageCode,
+      requestId: "mock-dictate-1",
+    };
+  }
+
+  const apiKey = getApiKey();
+  const form = new FormData();
+  const bytes = new Uint8Array(opts.audio);
+  const blob = new Blob([bytes], { type: opts.mimeType });
+  form.append("file", blob, opts.fileName);
+  if (opts.languageCode && opts.languageCode !== "unknown") {
+    form.append("language_code", opts.languageCode);
+  }
+
+  const res = await sarvamFetch("dictate", "/v2/dictate", {
+    method: "POST",
+    headers: { "api-subscription-key": apiKey },
+    body: form,
+  }, { timeoutMs: 22_000, maxRetries: 1, deadlineMs: opts.deadlineMs });
+
+  const data: unknown = await res.json();
+  const parsed = DictateResponseSchema.safeParse(data);
+  const text = parsed.success ? (parsed.data.text ?? parsed.data.transcript ?? "").trim() : "";
+  if (!parsed.success || !text) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "The dictation service returned an unreadable transcript." });
+  }
+  return {
+    transcript: text.slice(0, 4000),
+    languageCode: parsed.data.language_code ?? opts.languageCode,
+    requestId: parsed.data.request_id ?? undefined,
+  };
+}
+
+export interface DocumentParseResult {
+  jobId: string;
+  status: "completed" | "processing";
+  text: string;
+}
+
+/**
+ * Start a Document AI parse job (POST /doc-ai/v1/job/parse) for a PDF job description / resume.
+ */
+export async function startDocumentParseJob(opts: {
+  pdf: Buffer;
+  fileName: string;
+  languageCode: string;
+  deadlineMs?: number;
+}): Promise<{ jobId: string }> {
+  if (isMockMode()) {
+    return { jobId: "mock-doc-job-1" };
+  }
+  const apiKey = getApiKey();
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(opts.pdf)], { type: "application/pdf" }), opts.fileName);
+  form.append("language", opts.languageCode || "en-IN");
+  form.append("output_format", "md");
+  form.append("digital_text", "true");
+
+  const res = await sarvamFetch("docai", "/doc-ai/v1/job/parse", {
+    method: "POST",
+    headers: { "api-subscription-key": apiKey },
+    body: form,
+  }, { timeoutMs: 15_000, maxRetries: 1, deadlineMs: opts.deadlineMs });
+
+  const data: unknown = await res.json();
+  const parsed = z.object({
+    job_id: z.string().optional(),
+    id: z.string().optional(),
+  }).safeParse(data);
+  const jobId = parsed.success ? (parsed.data.job_id ?? parsed.data.id ?? "") : "";
+  if (!jobId) {
+    throw new AppError({ code: "upstream_error", status: 502, message: "Document AI did not return a job ID." });
+  }
+  return { jobId };
+}
+
+function extractTextFromDocResult(raw: unknown): string {
+  if (typeof raw === "string") return raw.trim();
+  if (typeof raw !== "object" || raw === null) return "";
+  const obj = raw as Record<string, unknown>;
+  for (const key of ["markdown", "md", "text", "content"]) {
+    if (typeof obj[key] === "string" && obj[key].trim().length > 0) return obj[key].trim();
+  }
+  if (Array.isArray(obj.pages)) {
+    return obj.pages
+      .map((p) => (typeof p === "object" && p !== null ? extractTextFromDocResult(p) : ""))
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  return "";
+}
+
+/** Poll Document AI job status/results once. */
+export async function getDocumentJobResult(opts: {
+  jobId: string;
+  deadlineMs?: number;
+}): Promise<DocumentParseResult> {
+  if (isMockMode()) {
+    return {
+      jobId: opts.jobId,
+      status: "completed",
+      text: "Senior Backend Engineer — Go, Postgres, distributed systems, latency optimization, and mentoring.",
+    };
+  }
+  const apiKey = getApiKey();
+  const statusRes = await sarvamFetch("docai", `/doc-ai/v1/job/${encodeURIComponent(opts.jobId)}/status`, {
+    method: "GET",
+    headers: { "api-subscription-key": apiKey },
+  }, { timeoutMs: 8_000, maxRetries: 1, deadlineMs: opts.deadlineMs });
+
+  const statusData: unknown = await statusRes.json();
+  const statusParsed = z.object({
+    status: z.string().optional(),
+    job_state: z.string().optional(),
+  }).safeParse(statusData);
+  const state = (statusParsed.success ? (statusParsed.data.status ?? statusParsed.data.job_state ?? "") : "").toLowerCase();
+  if (state === "failed" || state === "error") {
+    throw new AppError({ code: "upstream_error", status: 502, message: "Document AI could not parse that PDF." });
+  }
+  if (state !== "completed" && state !== "succeeded" && state !== "done") {
+    return { jobId: opts.jobId, status: "processing", text: "" };
+  }
+
+  const resultsRes = await sarvamFetch("docai", `/doc-ai/v1/job/${encodeURIComponent(opts.jobId)}/results`, {
+    method: "GET",
+    headers: { "api-subscription-key": apiKey },
+  }, { timeoutMs: 8_000, maxRetries: 1, deadlineMs: opts.deadlineMs });
+  const resultData: unknown = await resultsRes.json();
+  const text = extractTextFromDocResult(resultData).slice(0, 4000);
+  return { jobId: opts.jobId, status: "completed", text };
 }
