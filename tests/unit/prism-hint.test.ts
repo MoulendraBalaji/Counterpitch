@@ -5,7 +5,7 @@ import startHandler from "../../api/start.ts";
 import stateHandler from "../../api/state.ts";
 import turnHandler from "../../api/turn.ts";
 import { resetEnvForTests } from "../../api/_lib/env.ts";
-import { buildSystemPrompt, buildUserPrompt, escapePromptTagContent } from "../../api/_lib/prompt.ts";
+import { buildSystemPrompt, buildUserPrompt, capScoreIfUnanswered, escapePromptTagContent, UNANSWERED_SCORE_CAP } from "../../api/_lib/prompt.ts";
 import { evaluateAnswerWithPrism, resetCircuitsForTests, translateText } from "../../api/_lib/sarvam.ts";
 import { resetMemoryStore } from "../../api/_lib/supabase.ts";
 import { HintResponseSchema, StartRoundResponseSchema, TurnResponseSchema } from "../../src/schemas/api.ts";
@@ -164,6 +164,9 @@ describe("Sarvam Prism, Translate hint, retry, and job description", () => {
     expect(parsed.isRetry).toBe(true);
     expect(parsed.nextQuestion).toBe(opening);
     expect(parsed.prism?.answered).toBe(false);
+    expect(parsed.score.total).toBeLessThanOrEqual(UNANSWERED_SCORE_CAP);
+    expect(parsed.score.clarity + parsed.score.evidence + parsed.score.empathy + parsed.score.brevity).toBe(parsed.score.total);
+    expect(parsed.score.note).toContain("Capped at 10/20");
 
     const stateRes = makeResponse();
     await stateHandler(makeRequest({ method: "GET", headers: { origin: ORIGIN, cookie } }), stateRes.res);
@@ -183,5 +186,18 @@ describe("Sarvam Prism, Translate hint, retry, and job description", () => {
     expect(user.match(/<\/job_description>/g)?.length).toBe(1);
     expect(user).toContain(escapePromptTagContent("</job_description>"));
     expect(user).toContain("answered=no");
+  });
+
+  it("caps total score server-side at 10/20 when Prism reports answered=no", () => {
+    const high = { clarity: 5, evidence: 4, empathy: 5, brevity: 4, total: 18, note: "Polished delivery." };
+    const unchanged = capScoreIfUnanswered(high, true);
+    expect(unchanged.total).toBe(18);
+    expect(unchanged.note).toBe("Polished delivery.");
+
+    const capped = capScoreIfUnanswered(high, false);
+    expect(capped.total).toBe(UNANSWERED_SCORE_CAP);
+    expect(capped.clarity + capped.evidence + capped.empathy + capped.brevity).toBe(UNANSWERED_SCORE_CAP);
+    expect(capped.note).toContain("Capped at 10/20");
+    expect(capped.note).toContain("did not directly address the question");
   });
 });

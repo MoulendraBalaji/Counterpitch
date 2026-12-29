@@ -221,6 +221,52 @@ export function clampScore(score: Score): Score {
   };
 }
 
+export const UNANSWERED_SCORE_CAP = 10;
+
+/**
+ * When Prism flags that the user did not answer the question, deterministically cap
+ * the server-side total at 10/20 while preserving dimension sum & 0..5 bounds.
+ */
+export function capScoreIfUnanswered(score: Score, answered: boolean): Score {
+  const safe = clampScore(score);
+  if (answered) return safe;
+
+  const dims: Array<"clarity" | "evidence" | "empathy" | "brevity"> = [
+    "evidence",
+    "clarity",
+    "brevity",
+    "empathy",
+  ];
+  const next = { ...safe };
+  while (next.clarity + next.evidence + next.empathy + next.brevity > UNANSWERED_SCORE_CAP) {
+    let highestKey = dims[0] ?? "evidence";
+    let highestVal = next[highestKey];
+    for (const k of dims) {
+      if (next[k] > highestVal) {
+        highestKey = k;
+        highestVal = next[k];
+      }
+    }
+    if (highestVal <= 0) break;
+    next[highestKey] = highestVal - 1;
+  }
+
+  const total = next.clarity + next.evidence + next.empathy + next.brevity;
+  const reason = `Capped at ${String(UNANSWERED_SCORE_CAP)}/20: answer did not directly address the question.`;
+  const note = safe.note.trim().length > 0 && !safe.note.includes("Capped at")
+    ? `${reason} ${safe.note}`.slice(0, 280)
+    : reason;
+
+  return {
+    clarity: next.clarity,
+    evidence: next.evidence,
+    empathy: next.empathy,
+    brevity: next.brevity,
+    total,
+    note,
+  };
+}
+
 function clampInt(n: number): number {
   if (!Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(5, Math.round(n)));

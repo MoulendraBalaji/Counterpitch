@@ -5,6 +5,7 @@ import { appendTurnAtomic, beginTurn, releaseTurn } from "./_lib/session.js";
 import {
   buildSystemPrompt,
   buildUserPrompt,
+  capScoreIfUnanswered,
   clampScore,
   extractJsonObject,
   ModelTurnOutputSchema,
@@ -152,7 +153,8 @@ export default withJsonHandler(
       // On retry, keep currentQuestion anchored so the learner can compare before & after on the same prompt.
       const nextQuestion = isRetry ? questionBeingAnswered : normalized.nextQuestion;
       const rebuttal = normalized.rebuttal;
-      const score = clampScore(modelOut.score);
+      const rawScore = clampScore(modelOut.score);
+      const score = capScoreIfUnanswered(rawScore, prism?.answered ?? true);
 
       // TTS: attempt within remaining overall turn deadline.
       let audioBase64: string | null = null;

@@ -46,6 +46,7 @@ import { SparringTurnTimeline } from "./components/SparringTurnTimeline";
 import { SessionExpiryPill } from "./components/SessionExpiryPill";
 import { EmptyStatePromptCard } from "./components/EmptyStatePromptCard";
 import { SessionSummaryModal } from "./components/SessionSummaryModal";
+import { getLowestSkill } from "./utils/coachingFocus";
 import { RoundProgress } from "./components/RoundProgress";
 import { ScoreTrend } from "./components/ScoreTrend";
 import { RetryCompare } from "./components/RetryCompare";
@@ -1084,6 +1085,11 @@ export function App(): ReactElement {
                               <span className="prism-meta">
                                 Clarity {activeRound.response.prism.clarityScore.toFixed(1)}/5 · Directness {activeRound.response.prism.directnessScore.toFixed(1)}/5
                               </span>
+                              {!activeRound.response.prism.answered ? (
+                                <p className="prism-cap-note" role="status">
+                                  Total capped at 10/20 because this answer did not directly address the question.
+                                </p>
+                              ) : null}
                             </div>
                           ) : null}
                           <div className="bubble-stack">
@@ -1091,6 +1097,17 @@ export function App(): ReactElement {
                             <TranscriptBubble role="coach" label="Rebuttal" text={activeRound.response.rebuttal} />
                           </div>
                           {activeRound.response.coaching ? <p className="coaching">{activeRound.response.coaching}</p> : null}
+                          {(() => {
+                            const lowest = getLowestSkill(activeRound.response.score);
+                            return (
+                              <div className="fix-next-card" role="note" aria-label="One thing to fix next">
+                                <span className="ui-label" style={{ margin: 0 }}>
+                                  Fix next · {lowest.label} ({String(lowest.value)}/5)
+                                </span>
+                                <p>{lowest.fixNext}</p>
+                              </div>
+                            );
+                          })()}
                           {activeRound.response.audioBase64 && activeRound.response.audioMime ? (
                             <RebuttalAudioPlayer
                               audioBase64={activeRound.response.audioBase64}
@@ -1102,10 +1119,16 @@ export function App(): ReactElement {
                               {activeRound.response.audioWarning ?? "Audio narration is unavailable for this turn."}
                             </p>
                           )}
-                          <div style={{ marginTop: 12 }}>
+                          <div className="retry-action-block">
+                            {activeRound.response.score.total < 12 ? (
+                              <p className="retry-nudge">
+                                Score under 12/20 — retry this question to compare before and after.
+                              </p>
+                            ) : null}
                             <Button
                               label="Retry this question"
-                              variant="secondary"
+                              variant={activeRound.response.score.total < 12 ? "primary" : "secondary"}
+                              arrow={activeRound.response.score.total < 12}
                               disabled={!online}
                               onClick={() => { startRetryQuestion(activeRound.response.question); }}
                             />
