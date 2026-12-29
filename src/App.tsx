@@ -638,7 +638,11 @@ export function App(): ReactElement {
           </div>
         ) : null}
 
-        <main id="main" className={phase === "practice" ? "workspace-main" : undefined}>
+        <main
+          id="main"
+          key={phase}
+          className={phase === "practice" ? "workspace-main phase-enter" : "phase-enter"}
+        >
           {phase === "guided" ? (
             <GuidedRun
               scenario={scenario}
@@ -1035,6 +1039,13 @@ export function App(): ReactElement {
                     </div>
                     {activeRound ? (
                       <div className="turn-tabs" role="tablist" aria-label="Turn feedback view">
+                        <span
+                          className="turn-tabs-indicator"
+                          aria-hidden="true"
+                          style={{
+                            transform: `translateX(${String(feedbackTab === "reply" ? 0 : feedbackTab === "scores" ? 100 : 200)}%)`,
+                          }}
+                        />
                         {([
                           { id: "reply", label: "Reply" },
                           { id: "scores", label: "Scores" },
@@ -1069,7 +1080,7 @@ export function App(): ReactElement {
                       data-round={selectedIndex + 1}
                     >
                       {feedbackTab === "reply" ? (
-                        <div role="tabpanel" aria-label="Reply">
+                        <div className="tabpanel-fade" role="tabpanel" aria-label="Reply">
                           <p className="ui-label">Turn {String(selectedIndex + 1)}{activeRound.response.isRetry ? " · Retry" : ""}</p>
                           {activeRound.response.question ? (
                             <p className="round-question-ref">Q: {activeRound.response.question}</p>
@@ -1137,7 +1148,7 @@ export function App(): ReactElement {
                       ) : null}
 
                       {feedbackTab === "scores" ? (
-                        <div role="tabpanel" aria-label="Scores">
+                        <div className="tabpanel-fade" role="tabpanel" aria-label="Scores">
                           <Scorecard score={activeRound.response.score} state="success" />
                           <div className="round-analytics">
                             <ScoreRadarChart
@@ -1166,7 +1177,7 @@ export function App(): ReactElement {
                       ) : null}
 
                       {feedbackTab === "compare" ? (
-                        <div role="tabpanel" aria-label="Compare">
+                        <div className="tabpanel-fade" role="tabpanel" aria-label="Compare">
                           {previousRound ? (
                             <>
                               <RetryCompare

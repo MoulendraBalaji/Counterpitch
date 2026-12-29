@@ -87,7 +87,7 @@ export function QuestionCard({
               ) : null}
             </div>
           ) : (
-            <p className="question-card-text" data-testid="current-question">
+            <p key={question ?? "loading"} className="question-card-text question-reveal" data-testid="current-question">
               {question ?? "Starting your round…"}
             </p>
           )}

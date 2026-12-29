@@ -365,15 +365,34 @@ textarea.answer--compact {
 }
 
 .turn-tabs {
-  display: inline-flex;
-  gap: 4px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 3px;
   border-radius: 999px;
   background: var(--surface-2);
   border: 1px solid var(--line);
+  isolation: isolate;
+}
+
+.turn-tabs-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 3);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(27, 36, 100, 0.12);
+  will-change: transform;
+  transition: transform var(--motion) var(--ease-out-expo);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .turn-tab {
+  position: relative;
+  z-index: 1;
   min-height: 44px;
   padding: 0 14px;
   border: 0;
@@ -383,12 +402,15 @@ textarea.answer--compact {
   font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
+  transition: color var(--motion) var(--ease-out-expo), transform var(--motion-fast) var(--ease-out-expo);
+}
+
+.turn-tab:active {
+  transform: scale(0.97);
 }
 
 .turn-tab[aria-selected="true"] {
-  background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 2px 8px rgba(27, 36, 100, 0.1);
 }
 
 .feedback-body {
@@ -1240,7 +1262,49 @@ textarea.answer--compact {
   transform-origin: left center;
   background: linear-gradient(90deg, var(--orb), var(--mint));
   will-change: transform;
-  transition: transform var(--motion-slow) var(--ease-out);
+  animation: metric-bar-enter 460ms var(--ease-out-expo) both;
+  transition: transform var(--motion-slow) var(--ease-out-expo);
+}
+
+.metric-bars .metric-bar-row:nth-child(2) .metric-bar-fill { animation-delay: 60ms; }
+.metric-bars .metric-bar-row:nth-child(3) .metric-bar-fill { animation-delay: 120ms; }
+.metric-bars .metric-bar-row:nth-child(4) .metric-bar-fill { animation-delay: 180ms; }
+
+@keyframes metric-bar-enter {
+  from { opacity: 0.25; }
+  to { opacity: 1; }
+}
+
+/* Part 4 GPU-only motion polish (opacity-only on .phase-enter so fixed .mic-bar never traps) */
+.phase-enter {
+  animation: panel-cross-fade 420ms var(--ease-out-expo) backwards;
+}
+
+.question-reveal {
+  animation: line-reveal-soft 420ms var(--ease-out-expo) both;
+}
+
+.tabpanel-fade {
+  animation: tab-fade-in 220ms var(--ease-out-expo) both;
+}
+
+.orb-canvas-wrap {
+  transition: opacity 250ms var(--ease-out-expo), transform 250ms var(--ease-out-expo);
+}
+
+@keyframes panel-cross-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes line-reveal-soft {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes tab-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .round-analytics {
@@ -1587,7 +1651,11 @@ textarea.answer--compact {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .radar-area {
+  .radar-area,
+  .phase-enter,
+  .question-reveal,
+  .tabpanel-fade,
+  .metric-bar-fill {
     animation: none !important;
   }
 }
