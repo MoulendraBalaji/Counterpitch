@@ -17,5 +17,7 @@ export interface VercelResponse {
   status(code: number): VercelResponse;
   setHeader(name: string, value: string | number | readonly string[]): VercelResponse;
   getHeader(name: string): string | number | readonly string[] | undefined;
+  write?(chunk: string): boolean;
+  flushHeaders?(): void;
   end(chunk?: string): VercelResponse;
 }

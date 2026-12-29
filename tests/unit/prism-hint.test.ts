@@ -200,4 +200,44 @@ describe("Sarvam Prism, Translate hint, retry, and job description", () => {
     expect(capped.note).toContain("Capped at 10/20");
     expect(capped.note).toContain("did not directly address the question");
   });
+
+  it("streams real SSE stage and result events when Accept includes text/event-stream", async () => {
+    const cookie = await newCookie();
+    const chunks: string[] = [];
+    const base = makeResponse();
+    const sseRes = {
+      ...base.res,
+      write(chunk: string) {
+        chunks.push(chunk);
+        return true;
+      },
+      flushHeaders() {},
+    };
+    await turnHandler(
+      makeRequest({
+        method: "POST",
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/json",
+          accept: "text/event-stream",
+          cookie,
+          "x-forwarded-for": "10.12.0.99",
+          "idempotency-key": "sse-stream-key-1",
+        },
+        body: {
+          scenario: "interview",
+          difficulty: "standard",
+          languageCode: "en-IN",
+          answer: "I cut API p99 latency by 40 percent using caching.",
+        },
+      }),
+      sseRes,
+    );
+    expect(base.statusCode).toBe(200);
+    const stream = chunks.join("");
+    expect(stream).toContain('event: stage\ndata: {"stage":"you_answer"}');
+    expect(stream).toContain('event: stage\ndata: {"stage":"judged"}');
+    expect(stream).toContain('event: stage\ndata: {"stage":"push_back"}');
+    expect(stream).toContain("event: result\ndata: ");
+  });
 });

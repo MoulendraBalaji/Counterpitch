@@ -209,6 +209,23 @@ export async function sendTurn(input: TurnRequest, hooks?: TurnStreamHooks): Pro
         const result = TurnResponseSchema.safeParse(payload);
         return result.success ? result.data : null;
       }
+      if (eventName === "error") {
+        const errParsed = ErrorResponseSchema.safeParse(payload);
+        if (errParsed.success) {
+          throw new ApiClientError({
+            status: 502,
+            code: errParsed.data.error.code,
+            message: errParsed.data.error.message,
+            requestId: errParsed.data.error.requestId,
+          });
+        }
+        throw new ApiClientError({
+          status: 502,
+          code: "stream_error",
+          message: "Something went wrong while sparring.",
+          requestId,
+        });
+      }
       return null;
     };
 

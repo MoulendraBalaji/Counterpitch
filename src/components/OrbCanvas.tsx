@@ -17,8 +17,19 @@ export type { OrbState };
 
 const LazyOrbScene = lazy(() => import("./OrbScene"));
 
+interface NetworkInfo {
+  saveData?: boolean;
+}
+
+function isSaveDataEnabled(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const conn = (navigator as Navigator & { connection?: NetworkInfo }).connection;
+  return conn?.saveData === true;
+}
+
 function hasWebGL(): boolean {
   if (typeof window === "undefined") return false;
+  if (isSaveDataEnabled()) return false;
   try {
     const canvas = document.createElement("canvas");
     return Boolean(canvas.getContext("webgl2") ?? canvas.getContext("webgl"));
@@ -44,14 +55,36 @@ export interface OrbCanvasProps {
   state?: OrbState;
   /** Optional ref updated with current speaking volume envelope (0..1). */
   speakingLevelRef?: RefObject<number>;
+  /** When true, keep the CSS sphere on first paint and load three.js once the browser is idle. */
+  deferUntilIdle?: boolean;
 }
 
-export function OrbCanvas({ active, state, speakingLevelRef }: OrbCanvasProps): ReactElement {
+export function OrbCanvas({ active, state, speakingLevelRef, deferUntilIdle = false }: OrbCanvasProps): ReactElement {
   const reducedMotion = useReducedMotion();
   const visible = usePageVisible();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [inView, setInView] = useState(true);
   const [webglOk, setWebglOk] = useState<boolean>(() => hasWebGL());
+  const [idleReady, setIdleReady] = useState<boolean>(() => !deferUntilIdle);
+
+  useEffect(() => {
+    if (!deferUntilIdle || idleReady || !webglOk) return;
+    type IdleWindow = Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const w = window as IdleWindow;
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(() => { setIdleReady(true); }, { timeout: 2500 });
+      return () => {
+        if (typeof w.cancelIdleCallback === "function") {
+          w.cancelIdleCallback(id);
+        }
+      };
+    }
+    const timer = window.setTimeout(() => { setIdleReady(true); }, 1200);
+    return () => { window.clearTimeout(timer); };
+  }, [deferUntilIdle, idleReady, webglOk]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -79,7 +112,7 @@ export function OrbCanvas({ active, state, speakingLevelRef }: OrbCanvasProps): 
       data-animating={animate ? "true" : "false"}
       data-orb-state={orbState}
     >
-      {webglOk ? (
+      {webglOk && idleReady ? (
         <OrbErrorBoundary fallback={fallback}>
           <Suspense fallback={fallback}>
             <LazyOrbScene

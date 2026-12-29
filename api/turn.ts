@@ -13,9 +13,10 @@ import {
   type ModelTurnOutput,
 } from "./_lib/prompt.js";
 import { pickAlternateQuestion, pickOpeningQuestion } from "./_lib/questions.js";
-import { AppError } from "./_lib/errors.js";
+import { AppError, toSafeError } from "./_lib/errors.js";
 import { spendGateOrThrow } from "./_lib/limits.js";
 import { readHeader } from "./_lib/request.js";
+import type { TurnStage } from "../src/schemas/api.js";
 
 const IDEMPOTENCY_KEY_RE = /^[a-zA-Z0-9._:-]{8,128}$/;
 // Stay comfortably inside vercel.json maxDuration (30s) so we return clean JSON.
@@ -70,7 +71,36 @@ export default withJsonHandler(
     }
 
     let persisted = false;
+    const wantsSse = typeof res.write === "function" && (readHeader(req, "accept") ?? "").includes("text/event-stream");
+    const streamState = { started: false };
+    const writeEvent = (event: "stage" | "result" | "error", data: unknown): void => {
+      if (!streamState.started || typeof res.write !== "function") return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const startStream = (): void => {
+      if (!wantsSse || streamState.started) return;
+      res.status(200);
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Request-Id", requestId);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.flushHeaders?.();
+      streamState.started = true;
+    };
+    const emitStage = (stage: TurnStage): void => {
+      writeEvent("stage", { stage });
+    };
+
+    const tStart = Date.now();
+    let prismMs = 0;
+    let chatMs = 0;
+    let ttsMs = 0;
+
     try {
+      startStream();
+      emitStage("you_answer");
+
       // Every turn tells the model the exact question being answered.
       const questionBeingAnswered =
         session.currentQuestion?.trim() || pickOpeningQuestion(body.scenario, body.difficulty);
@@ -78,6 +108,7 @@ export default withJsonHandler(
       // Run Sarvam Prism objective check before chatComplete so it steers the push-back.
       // Fail gracefully to null if Prism is unavailable or rate-limited so scoring still works.
       let prism: Awaited<ReturnType<typeof evaluateAnswerWithPrism>> | null = null;
+      const tPrism = Date.now();
       try {
         await spendGateOrThrow("prism", requestId);
         prism = await evaluateAnswerWithPrism({
@@ -87,6 +118,8 @@ export default withJsonHandler(
         });
       } catch {
         console.warn(`[turn] ${requestId} prism_unavailable`);
+      } finally {
+        prismMs = Date.now() - tPrism;
       }
 
       // Build messages from server-side history only. Keep history inside the user prompt
@@ -112,6 +145,7 @@ export default withJsonHandler(
         { role: "user" as const, content: userPrompt },
       ];
 
+      const tChat = Date.now();
       const firstChat = await chatComplete({
         messages,
         maxTokens: TURN_MAX_TOKENS,
@@ -138,6 +172,7 @@ export default withJsonHandler(
         });
         modelOut = parseModelTurn(retryChat.content);
       }
+      chatMs = Date.now() - tChat;
 
       if (!modelOut) {
         throw new AppError({
@@ -156,7 +191,11 @@ export default withJsonHandler(
       const rawScore = clampScore(modelOut.score);
       const score = capScoreIfUnanswered(rawScore, prism?.answered ?? true);
 
+      emitStage("judged");
+
       // TTS: attempt within remaining overall turn deadline.
+      emitStage("push_back");
+      const tTts = Date.now();
       let audioBase64: string | null = null;
       let audioMime: string | null = null;
       let audioWarning: string | null = null;
@@ -174,6 +213,8 @@ export default withJsonHandler(
       } catch {
         console.error(`[turn] ${requestId} tts_unavailable`);
         audioWarning = "Audio narration is unavailable for this turn. The written rebuttal and score are ready.";
+      } finally {
+        ttsMs = Date.now() - tTts;
       }
 
       const payload: TurnResponse = {
@@ -209,7 +250,27 @@ export default withJsonHandler(
       });
       persisted = true;
 
-      sendJson(res, 200, out.data, requestId);
+      if (process.env.SARVAM_MOCK !== "1") {
+        console.warn(
+          `[turn-timing] ${requestId} prism=${String(prismMs)}ms chat=${String(chatMs)}ms tts=${String(ttsMs)}ms total=${String(Date.now() - tStart)}ms sse=${String(streamState.started)}`,
+        );
+      }
+
+      if (streamState.started) {
+        writeEvent("result", out.data);
+        res.end();
+      } else {
+        sendJson(res, 200, out.data, requestId);
+      }
+    } catch (err) {
+      if (streamState.started) {
+        const safe = toSafeError(err, requestId);
+        console.error(`[api] ${requestId} stream_error ${err instanceof AppError ? err.code : "internal_error"}`);
+        writeEvent("error", safe.body);
+        res.end();
+        return;
+      }
+      throw err;
     } finally {
       if (!persisted) {
         await releaseTurn(session.id, rawKey);

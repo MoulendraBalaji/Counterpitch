@@ -272,7 +272,7 @@ export function LandingPage({
           </p>
         </div>
         <div className="landing-hero-orb">
-          <OrbCanvas active={false} state="idle" />
+          <OrbCanvas active={false} state="idle" deferUntilIdle />
         </div>
       </section>
 
