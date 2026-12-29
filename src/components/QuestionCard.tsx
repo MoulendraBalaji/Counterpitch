@@ -9,6 +9,8 @@ export interface QuestionCardProps {
   questionNumber?: number;
   source: "opening" | "follow-up";
   startingRound: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   orbActive: boolean;
   orbState?: OrbState;
   staticOrb?: boolean;
@@ -23,12 +25,14 @@ export interface QuestionCardProps {
   onHint?: () => void;
 }
 
-/** Compact active-question stage card pairing a small animated orb, question number, prompt, and audio playback. */
+/** Compact active-question stage card: question first as the largest text, small actions below. */
 export function QuestionCard({
   question,
   questionNumber = 1,
   source,
   startingRound,
+  error = null,
+  onRetry,
   orbActive,
   orbState,
   staticOrb = false,
@@ -65,29 +69,22 @@ export function QuestionCard({
           )}
         </div>
         <div className="question-card-body">
-          <div className="question-card-head">
-            <Eyebrow tone="stage" label={eyebrowLabel} />
-            <div className="question-card-btns">
-              {onHint ? (
+          <Eyebrow tone="stage" label={eyebrowLabel} />
+          {startingRound && !question ? (
+            <div style={{ marginTop: 8 }}>
+              <Skeleton lines={2} height={20} label="Loading opening question" />
+            </div>
+          ) : error && !question ? (
+            <div className="question-card-error" role="alert">
+              <p className="question-card-error-text" data-testid="current-question">{error}</p>
+              {onRetry ? (
                 <Button
-                  label="Hint in my language"
+                  label="Retry"
                   variant="ghost"
-                  loading={hintLoading}
-                  disabled={disabled || hintLoading}
-                  onClick={onHint}
+                  disabled={disabled}
+                  onClick={onRetry}
                 />
               ) : null}
-              <Button
-                label="New question"
-                variant="ghost"
-                disabled={disabled || startingRound}
-                onClick={onNewQuestion}
-              />
-            </div>
-          </div>
-          {startingRound && !question ? (
-            <div style={{ marginTop: 6 }}>
-              <Skeleton lines={2} height={18} label="Loading opening question" />
             </div>
           ) : (
             <p className="question-card-text" data-testid="current-question">
@@ -95,6 +92,24 @@ export function QuestionCard({
             </p>
           )}
         </div>
+      </div>
+
+      <div className="question-card-actions">
+        {onHint ? (
+          <Button
+            label="Hint in my language"
+            variant="ghost"
+            loading={hintLoading}
+            disabled={disabled || hintLoading}
+            onClick={onHint}
+          />
+        ) : null}
+        <Button
+          label="New question"
+          variant="ghost"
+          disabled={disabled || startingRound}
+          onClick={onNewQuestion}
+        />
       </div>
 
       {audio ? (

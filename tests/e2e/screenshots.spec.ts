@@ -78,6 +78,26 @@ test("home screenshots for entry, guided, and practice at 1280px light and 360px
       window.localStorage.setItem("cp-guided-done", "1");
     }, c.theme);
     const page = await context.newPage();
+    await page.route("/api/session", (route) => route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({ requestId: "req-s", sessionId: "s1", createdAt: Date.now() }),
+    }));
+    await page.route("/api/start", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        requestId: "req-start",
+        scenario: "interview",
+        difficulty: "standard",
+        languageCode: "en-IN",
+        question: "Walk me through a hard trade-off you made under a tight deadline.",
+        source: "picked",
+        audioBase64: null,
+        audioMime: null,
+        audioWarning: null,
+      }),
+    }));
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("data-theme", c.theme);
     await expect(page.getByRole("heading", { name: /Who will push back\?/i })).toBeVisible();
@@ -90,6 +110,8 @@ test("home screenshots for entry, guided, and practice at 1280px light and 360px
 
     await page.getByRole("button", { name: /Start sparring/i }).click();
     await expect(page.getByRole("heading", { name: /Practice the answer/i })).toBeVisible();
+    await expect(page.getByTestId("current-question")).toContainText(/hard trade-off/i);
+    await page.evaluate(async () => { await document.fonts.ready; });
     await page.screenshot({
       path: `screenshots/home-${c.name}.png`,
       fullPage: true,

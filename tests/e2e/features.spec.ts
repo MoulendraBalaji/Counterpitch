@@ -98,6 +98,7 @@ test("floor canvas mounts full-page and caps pixel ratio at 1.5", async ({ brows
 test("turn tracker shows volley ball without fake stages, and surfaces real SSE stages when streamed", async ({ page }) => {
   await page.addInitScript(() => { window.localStorage.setItem("cp-guided-done", "1"); });
   await page.route("/api/session", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ requestId: "req-sess", ok: true }) }));
+  await page.route("/api/start", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(mockStart("Walk me through a hard trade-off.")) }));
 
   let releaseJson!: () => void;
   const jsonGate = new Promise<void>((resolve) => { releaseJson = resolve; });

@@ -48,6 +48,7 @@ test("keeps controls keyboard reachable with visible focus and honors reduced mo
   });
   const page = await context.newPage();
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: /Who will push back\?/i })).toBeVisible();
 
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: /Skip to main content/i })).toBeFocused();

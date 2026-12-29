@@ -53,7 +53,6 @@ import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import {
   Button,
   ConfirmDialog,
-  HintDrawer,
   LanguagePicker,
   MicButton,
   ScenarioTabs,
@@ -152,6 +151,8 @@ export function App(): ReactElement {
   const [questionNumber, setQuestionNumber] = useState(1);
   const [questionAudio, setQuestionAudio] = useState<{ base64: string; mime: string; key: number } | null>(null);
   const [questionAudioWarning, setQuestionAudioWarning] = useState<string | null>(null);
+  const [questionError, setQuestionError] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [questionSource, setQuestionSource] = useState<"opening" | "follow-up">("opening");
   const [startingRound, setStartingRound] = useState(false);
   const [jobDescription, setJobDescription] = useState("");
@@ -198,15 +199,51 @@ export function App(): ReactElement {
     setSpeaking((prev) => (prev === isSpeaking ? prev : isSpeaking));
   }, []);
 
+  const initSession = useCallback(async (opts?: { showError?: boolean }): Promise<boolean> => {
+    const res = await bootstrapSession();
+    if (res.ok) {
+      setSessionCreatedAt(res.createdAt);
+      setSessionReady(true);
+      setSessionError(null);
+      return true;
+    }
+    setSessionReady(false);
+    setSessionError("Could not start a session. Check your connection and try again.");
+    if (opts?.showError) {
+      setQuestionError("Could not start a session. Check your connection and try again.");
+    }
+    return false;
+  }, []);
+
+  // Bootstrap quietly on mount; retry once silently after 2.5s. Never flash an error on landing.
   useEffect(() => {
+    let cancelled = false;
+    let retryTimer: number | undefined;
     void bootstrapSession().then((res) => {
-      if (!res.ok) {
-        setNotice({ message: "Could not start a session. Check your connection and reload.", state: "error" });
-      } else {
+      if (cancelled) return;
+      if (res.ok) {
         setSessionCreatedAt(res.createdAt);
         setSessionReady(true);
+        setSessionError(null);
+        return;
       }
+      setSessionError("Could not start a session. Check your connection and try again.");
+      retryTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        void bootstrapSession().then((retryRes) => {
+          if (cancelled) return;
+          if (retryRes.ok) {
+            setSessionCreatedAt(retryRes.createdAt);
+            setSessionReady(true);
+            setSessionError(null);
+          }
+        });
+      }, 2500);
     });
+    return () => {
+      cancelled = true;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -229,6 +266,7 @@ export function App(): ReactElement {
     const seq = ++startSeqRef.current;
     setStartingRound(true);
     setQuestionAudioWarning(null);
+    setQuestionError(null);
     setTranslatedHint(null);
     setRetryMode(false);
     try {
@@ -241,6 +279,7 @@ export function App(): ReactElement {
       });
       if (seq !== startSeqRef.current) return;
       setCurrentQuestion(started.question);
+      setQuestionError(null);
       setQuestionSource("opening");
       if (started.audioBase64 && started.audioMime) {
         setQuestionAudio({
@@ -255,11 +294,11 @@ export function App(): ReactElement {
     } catch (err) {
       if (seq !== startSeqRef.current) return;
       setQuestionAudio(null);
-      if (err instanceof ApiClientError) {
-        setQuestionAudioWarning(err.message);
-      } else {
-        setQuestionAudioWarning("Could not load opening question audio.");
-      }
+      const msg = err instanceof ApiClientError
+        ? err.message
+        : "Could not load the opening question. Check your connection and try again.";
+      setQuestionError(msg);
+      setQuestionAudioWarning(null);
     } finally {
       if (seq === startSeqRef.current) setStartingRound(false);
     }
@@ -627,7 +666,12 @@ export function App(): ReactElement {
               }}
               theme={theme}
               toggleTheme={toggleTheme}
-              onStart={() => { setPhase("practice"); }}
+              onStart={() => {
+                setPhase("practice");
+                if (!sessionReady && sessionError) {
+                  setQuestionError(sessionError);
+                }
+              }}
               onReplayGuide={() => { setPhase("guided"); }}
               onClearSession={() => { setConfirmOpen(true); }}
             />
@@ -823,6 +867,21 @@ export function App(): ReactElement {
                     questionNumber={questionNumber}
                     source={questionSource}
                     startingRound={startingRound}
+                    error={questionError ?? (!sessionReady ? sessionError : null)}
+                    onRetry={() => {
+                      void (async () => {
+                        setQuestionError(null);
+                        const ready = sessionReady || await initSession({ showError: true });
+                        if (ready) {
+                          roundKeyRef.current = `${scenario}:${languageCode}`;
+                          await loadOpeningQuestion({
+                            scenario,
+                            difficulty: currentDifficulty,
+                            languageCode,
+                          });
+                        }
+                      })();
+                    }}
                     orbActive={recorder.recording || busy}
                     orbState={orbState}
                     speakingLevelRef={speakingLevelRef}
@@ -953,9 +1012,6 @@ export function App(): ReactElement {
                   </div>
 
                   <div className="left-extras">
-                    <HintDrawer title="Need a starting point?">
-                      Lead with one concrete outcome, name the trade-off you handled, and keep it under 90 seconds.
-                    </HintDrawer>
                     <EmptyStatePromptCard
                       scenario={scenario}
                       disabled={!online || busy}
